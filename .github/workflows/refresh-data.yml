@@ -14,7 +14,7 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write  # push the refreshed TRMNL snapshot to main
 
 # Workflow-level (not job-level) so runs don't overlap but the ingest and
 # transform jobs within a single run can execute in parallel.
@@ -110,6 +110,23 @@ jobs:
 
       - name: Export
         run: uv run python run.py export
+
+      - name: Export TRMNL snapshot
+        run: uv run python run.py export-trmnl
+
+      - name: Commit TRMNL snapshot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # Generated file, ours always wins: park it so the pull can't conflict on it.
+          mv web/data/dashboard.json "$RUNNER_TEMP/dashboard.json"
+          git checkout -- web/data/dashboard.json
+          git pull --rebase origin main
+          mv "$RUNNER_TEMP/dashboard.json" web/data/dashboard.json
+          git add web/data/dashboard.json
+          git diff --staged --quiet && { echo "TRMNL snapshot unchanged."; exit 0; }
+          git commit -m "chore: refresh trmnl data [skip ci]"
+          git push origin HEAD:main
 
       - name: Summary
         run: |

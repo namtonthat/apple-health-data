@@ -1,0 +1,59 @@
+{
+  "last_data_date": "2026-11-27",
+  "user_name": "Nam Tonthat",
+  "goals": {
+    "sleep_hours": 7.0,
+    "steps": 10000,
+    "hrv_ms": 50.0,
+    "resting_hr_bpm": 55.0
+  },
+  "latest": {
+    "sleep_hours": 5.5,
+    "sleep_deep_hours": 1.0,
+    "sleep_rem_hours": 1.1,
+    "hrv_ms": 47.41,
+    "resting_hr_bpm": 59.0,
+    "vo2_max": 42.17,
+    "weight_kg": 72.5,
+    "bmi": 24.22,
+    "steps": 10740.0,
+    "protein_g": 160.0,
+    "carbs_g": 359.0,
+    "fat_g": 78.0,
+    "logged_calories": 2800.0,
+    "readiness_score": 47.0
+  },
+  "averages": {
+    "sleep_hours_7d": 6.61,
+    "calories_7d": 2603.0
+  },
+  "weight": [
+    {
+      "avg_7d": 72.3
+    }
+  ],
+  "workouts": [
+    {
+      "workout_date": "2026-11-25",
+      "workout_name": "Block 17 - Day 3 Lower (Sumo)",
+      "workout_duration_minutes": 91,
+      "total_volume_kg": 7295.0,
+      "avg_rpe": 7.2
+    }
+  ],
+  "e1rm": [
+    {
+      "squat_e1rm": 175.7,
+      "bench_e1rm": 116.4,
+      "deadlift_e1rm": 237.7,
+      "estimated_total": 529.8
+    }
+  ],
+  "prs": {
+    "squat_pr_kg": 167.5,
+    "bench_pr_kg": 110.0,
+    "deadlift_pr_kg": 225.0,
+    "total_pr_kg": 502.5,
+    "best_dots": 377.83
+  }
+}

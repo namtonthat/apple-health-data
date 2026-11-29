@@ -151,6 +151,14 @@ def run_export() -> None:
     run_pipeline()
 
 
+def run_export_trmnl() -> None:
+    """Write the JSON snapshot the TRMNL health screen polls."""
+    load_env()
+    from dashboard.export_trmnl import run
+
+    run()
+
+
 def run_export_sheet_stage(dry_run: bool, list_tabs: bool) -> None:
     """Fill the weekly program Google Sheet from transformed data."""
     load_env()
@@ -240,6 +248,7 @@ examples:
 
     # export
     sub.add_parser("export", help="Export ICS calendar to S3")
+    sub.add_parser("export-trmnl", help="Write web/data/dashboard.json for the TRMNL")
 
     # all
     p_all = sub.add_parser("all", help="Run full pipeline end-to-end")
@@ -274,6 +283,8 @@ examples:
             run_transform()
         case "export":
             run_export()
+        case "export-trmnl":
+            run_export_trmnl()
         case "export-sheet":
             run_export_sheet_stage(args.dry_run, args.list_tabs)
         case "all":
