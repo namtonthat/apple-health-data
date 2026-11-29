@@ -151,14 +151,6 @@ def run_export() -> None:
     run_pipeline()
 
 
-def run_export_web() -> None:
-    """Export the consolidated JSON snapshot for the static web dashboard."""
-    load_env()
-    from dashboard.export_web import run as export_web
-
-    export_web()
-
-
 def run_export_sheet_stage(dry_run: bool, list_tabs: bool) -> None:
     """Fill the weekly program Google Sheet from transformed data."""
     load_env()
@@ -257,9 +249,6 @@ examples:
         default=None,
     )
 
-    # export-web
-    sub.add_parser("export-web", help="Export JSON snapshot for the static web dashboard")
-
     # export-sheet
     p_sheet = sub.add_parser("export-sheet", help="Fill the program Google Sheet")
     p_sheet.add_argument("--dry-run", action="store_true", help="Print writes, change nothing")
@@ -285,8 +274,6 @@ examples:
             run_transform()
         case "export":
             run_export()
-        case "export-web":
-            run_export_web()
         case "export-sheet":
             run_export_sheet_stage(args.dry_run, args.list_tabs)
         case "all":

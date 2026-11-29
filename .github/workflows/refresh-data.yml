@@ -14,8 +14,7 @@ on:
         default: false
 
 permissions:
-  contents: write  # push refreshed dashboard.json to main
-  actions: write   # dispatch deploy-web.yml after a data commit
+  contents: read
 
 # Workflow-level (not job-level) so runs don't overlap but the ingest and
 # transform jobs within a single run can execute in parallel.
@@ -112,9 +111,6 @@ jobs:
       - name: Export
         run: uv run python run.py export
 
-      - name: Export web dashboard snapshot
-        run: uv run python run.py export-web
-
       - name: Summary
         run: |
           echo "## Data Refresh Complete" >> $GITHUB_STEP_SUMMARY
@@ -122,44 +118,3 @@ jobs:
           echo "- **Timestamp:** $(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> $GITHUB_STEP_SUMMARY
           echo "- **Melbourne Time:** $(TZ='Australia/Melbourne' date '+%Y-%m-%d %H:%M:%S %Z')" >> $GITHUB_STEP_SUMMARY
           echo "- **S3 Bucket:** $S3_BUCKET_NAME" >> $GITHUB_STEP_SUMMARY
-
-      - name: Update last_updated timestamp
-        run: TZ='Australia/Melbourne' date '+%Y-%m-%d' > last_updated.txt
-
-      - name: Commit and push refreshed data
-        id: commit
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          # Generated files are full snapshots — ours always wins, so keep
-          # them out of the pull entirely. --autostash re-merges them and can
-          # commit conflict markers: it exits 0 even when the stash conflicts.
-          mv web/data/dashboard.json /tmp/dashboard.json
-          mv last_updated.txt /tmp/last_updated.txt
-          git checkout -- web/data/dashboard.json last_updated.txt
-          git pull --rebase origin main
-          mv /tmp/dashboard.json web/data/dashboard.json
-          mv /tmp/last_updated.txt last_updated.txt
-
-          python -c "import json; json.load(open('web/data/dashboard.json'))"
-
-          git add last_updated.txt web/data/dashboard.json
-          if git diff --staged --quiet; then
-            echo "No refreshed data changes to commit."
-            echo "committed=false" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-
-          git commit -m "chore: refresh dashboard data [skip ci]"
-          git push origin HEAD:main
-          echo "committed=true" >> $GITHUB_OUTPUT
-
-      # GITHUB_TOKEN pushes never trigger push workflows (recursion
-      # prevention), so redeploy Pages explicitly — workflow_dispatch is
-      # exempt from that rule.
-      - name: Trigger Pages deploy
-        if: steps.commit.outputs.committed == 'true'
-        run: gh workflow run deploy-web.yml --ref main
-        env:
-          GH_TOKEN: ${{ github.token }}

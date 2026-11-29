@@ -1,8 +1,7 @@
 name: Build dashboard image
 
 # Builds the self-hosted Streamlit dashboard image. Triggers are deliberately
-# code/deps-only — daily data commits (last_updated.txt, web/data) must NOT
-# rebuild the image; the app reads fresh data from S3 at query time.
+# code/deps-only; the app reads fresh data from S3 at query time.
 on:
   push:
     branches: [main]

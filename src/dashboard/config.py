@@ -59,9 +59,8 @@ def get_last_updated() -> str:
     """LastModified of the daily-summary parquet in S3, as a Melbourne timestamp.
 
     Callers use this as the cache-busting key for data loaders. It must come from
-    S3, not a file in the repo: last_updated.txt is baked into the Docker image at
-    build time and never changes in the running container, so a file-based key
-    would never invalidate the cache.
+    S3, not a file baked into the Docker image: that never changes in the running
+    container, so a file-based key would never invalidate the cache.
     """
     import s3fs
 
