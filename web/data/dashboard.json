@@ -1,5 +1,5 @@
 {
-  "last_data_date": "2026-11-27",
+  "last_data_date": "2026-11-29",
   "user_name": "Nam Tonthat",
   "goals": {
     "sleep_hours": 7.0,
@@ -24,7 +24,7 @@
     "readiness_score": 47.0
   },
   "averages": {
-    "sleep_hours_7d": 6.61,
+    "sleep_hours_7d": 6.53,
     "calories_7d": 2603.0
   },
   "weight": [
@@ -34,11 +34,11 @@
   ],
   "workouts": [
     {
-      "workout_date": "2026-11-25",
-      "workout_name": "Block 17 - Day 3 Lower (Sumo)",
-      "workout_duration_minutes": 91,
-      "total_volume_kg": 7295.0,
-      "avg_rpe": 7.2
+      "workout_date": "2026-11-29",
+      "workout_name": "Block 17 - Day 1 Lower (Squat)",
+      "workout_duration_minutes": 45,
+      "total_volume_kg": 8091.0,
+      "avg_rpe": 7.0
     }
   ],
   "e1rm": [
