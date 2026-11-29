@@ -19,8 +19,6 @@ bucket = os.environ["S3_BUCKET_NAME"]
 prefix = "transformed"
 tables = [
     "fct_daily_summary",
-    "recent/fct_daily_summary",
-    "recent/fct_workout_sets",
     "fct_workout_sets",
     "fct_exercise_progress",
     "fct_personal_bests",

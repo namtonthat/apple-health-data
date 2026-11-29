@@ -60,7 +60,7 @@ def test_load_parquet_executes_query_via_cursor(monkeypatch):
     monkeypatch.setattr(data, "get_s3_path", lambda table_name: f"s3://bucket/{table_name}")
 
     result = data.load_parquet(
-        "recent/fct_daily_summary",
+        "fct_daily_summary",
         "SELECT * FROM read_parquet('{path}') WHERE metric_date BETWEEN ? AND ?",
         ["2026-01-01", "2026-01-14"],
     )
@@ -68,7 +68,7 @@ def test_load_parquet_executes_query_via_cursor(monkeypatch):
     assert result.to_dict(as_series=False) == expected.to_dict(as_series=False)
     assert conn.executed == [
         (
-            "SELECT * FROM read_parquet('s3://bucket/recent/fct_daily_summary') "
+            "SELECT * FROM read_parquet('s3://bucket/fct_daily_summary') "
             "WHERE metric_date BETWEEN ? AND ?",
             ["2026-01-01", "2026-01-14"],
         )
@@ -81,7 +81,7 @@ def test_load_parquet_closes_its_cursor_but_leaves_shared_connection_open(monkey
     monkeypatch.setattr(data, "get_connection", lambda: conn)
     monkeypatch.setattr(data, "get_s3_path", lambda table_name: f"s3://bucket/{table_name}")
 
-    data.load_parquet("recent/fct_daily_summary")
+    data.load_parquet("fct_daily_summary")
 
     # The connection is shared across loaders/calls (st.cache_resource) and must
     # not be closed per call; only the per-call cursor closes.
@@ -96,7 +96,7 @@ def test_load_parquet_returns_empty_dataframe_on_missing_files(monkeypatch):
     monkeypatch.setattr(data, "get_connection", lambda: conn)
     monkeypatch.setattr(data, "get_s3_path", lambda table_name: f"s3://bucket/{table_name}")
 
-    result = data.load_parquet("recent/fct_daily_summary")
+    result = data.load_parquet("fct_daily_summary")
 
     assert result.is_empty()
     assert conn.closed is False
@@ -110,7 +110,7 @@ def test_load_parquet_reraises_other_duckdb_errors(monkeypatch):
     monkeypatch.setattr(data, "get_s3_path", lambda table_name: f"s3://bucket/{table_name}")
 
     with pytest.raises(duckdb.CatalogException):
-        data.load_parquet("recent/fct_daily_summary")
+        data.load_parquet("fct_daily_summary")
 
     assert conn.cursors[0].closed is True
 
