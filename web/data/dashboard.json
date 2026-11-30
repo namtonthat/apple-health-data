@@ -1,5 +1,5 @@
 {
-  "last_data_date": "2026-11-29",
+  "last_data_date": "2026-11-30",
   "user_name": "Nam Tonthat",
   "goals": {
     "sleep_hours": 7.0,
@@ -8,37 +8,37 @@
     "resting_hr_bpm": 55.0
   },
   "latest": {
-    "sleep_hours": 5.5,
-    "sleep_deep_hours": 1.0,
-    "sleep_rem_hours": 1.1,
-    "hrv_ms": 47.41,
-    "resting_hr_bpm": 59.0,
-    "vo2_max": 42.17,
-    "weight_kg": 72.5,
-    "bmi": 24.22,
-    "steps": 10740.0,
-    "protein_g": 160.0,
-    "carbs_g": 359.0,
-    "fat_g": 78.0,
-    "logged_calories": 2800.0,
-    "readiness_score": 47.0
+    "sleep_hours": 5.8,
+    "sleep_deep_hours": 1.1,
+    "sleep_rem_hours": 1.3,
+    "hrv_ms": 46.38,
+    "resting_hr_bpm": 49.0,
+    "vo2_max": 42.0,
+    "weight_kg": 73.25,
+    "bmi": 24.48,
+    "steps": 11746.91,
+    "protein_g": 171.0,
+    "carbs_g": 360.0,
+    "fat_g": 69.0,
+    "logged_calories": 2734.0,
+    "readiness_score": 71.0
   },
   "averages": {
     "sleep_hours_7d": 6.53,
-    "calories_7d": 2603.0
+    "calories_7d": 2488.0
   },
   "weight": [
     {
-      "avg_7d": 72.3
+      "avg_7d": 72.62
     }
   ],
   "workouts": [
     {
-      "workout_date": "2026-11-29",
-      "workout_name": "Block 17 - Day 1 Lower (Squat)",
-      "workout_duration_minutes": 45,
-      "total_volume_kg": 8091.0,
-      "avg_rpe": 7.0
+      "workout_date": "2026-11-30",
+      "workout_name": "Block 17 - Day 2 Upper (Bench)",
+      "workout_duration_minutes": 99,
+      "total_volume_kg": 9923.0,
+      "avg_rpe": 7.9
     }
   ],
   "e1rm": [
