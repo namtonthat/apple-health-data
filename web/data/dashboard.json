@@ -8,28 +8,28 @@
     "resting_hr_bpm": 55.0
   },
   "latest": {
-    "sleep_hours": 4.5,
+    "sleep_hours": 5.8,
     "sleep_deep_hours": 1.2,
-    "sleep_rem_hours": 0.9,
-    "hrv_ms": 55.74,
-    "resting_hr_bpm": 60.0,
-    "vo2_max": 42.0,
-    "weight_kg": 73.13,
-    "bmi": 24.43,
-    "steps": 13621.0,
-    "protein_g": 6.0,
+    "sleep_rem_hours": 1.7,
+    "hrv_ms": 52.6,
+    "resting_hr_bpm": 54.0,
+    "vo2_max": 42.49,
+    "weight_kg": 72.71,
+    "bmi": 24.29,
+    "steps": 11071.62,
+    "protein_g": 38.0,
     "carbs_g": 38.0,
-    "fat_g": 12.0,
+    "fat_g": 36.0,
     "logged_calories": 294.0,
-    "readiness_score": 56.0
+    "readiness_score": 64.0
   },
   "averages": {
-    "sleep_hours_7d": 6.72,
+    "sleep_hours_7d": 6.57,
     "calories_7d": 2266.0
   },
   "weight": [
     {
-      "avg_7d": 72.67
+      "avg_7d": 72.59
     }
   ],
   "workouts": [
