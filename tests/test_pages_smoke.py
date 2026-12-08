@@ -17,6 +17,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from dashboard import config, data
+from dashboard import export_insights as ei
 from dashboard.lift_features import FEATURES
 
 DASHBOARD_DIR = Path(__file__).resolve().parents[1] / "src" / "dashboard"
@@ -261,7 +262,19 @@ def patched_loaders(monkeypatch):
     }
     for name, frame in frames.items():
         monkeypatch.setattr(data, name, lambda frame=frame: frame)
+    _patch_insights(monkeypatch, frames)
     return frames
+
+
+def _patch_insights(monkeypatch, frames: dict[str, pl.DataFrame]) -> None:
+    """Serve ``load_insight`` the tables the nightly model run would build from ``frames``."""
+    tables = ei.build(
+        frames["load_lift_weekly_features"],
+        frames["load_daily_summary"],
+        frames["load_workout_sets"],
+        frames["load_training_readiness"],
+    )
+    monkeypatch.setattr(data, "load_insight", lambda name: tables.get(name, pl.DataFrame()))
 
 
 def test_home_page_renders_without_exception():
@@ -298,7 +311,7 @@ def test_exercises_page_renders_without_exception(patched_loaders):
 
 def test_performance_insights_page_renders_without_exception(patched_loaders, monkeypatch):
     daily = _daily_summary_frame(_recent_dates(70))
-    monkeypatch.setattr(data, "load_daily_summary", lambda: daily)
+    _patch_insights(monkeypatch, patched_loaders | {"load_daily_summary": daily})
     at = AppTest.from_file(str(INSIGHTS_PAGE))
     at.run(timeout=RUN_TIMEOUT)
 
@@ -326,45 +339,27 @@ def test_performance_insights_page_renders_without_exception(patched_loaders, mo
     assert hits["Last 4 weeks"].notna().all()
 
 
-def test_performance_insights_checks_render_on_toggle(patched_loaders):
+def test_performance_insights_checks_render_without_toggle(patched_loaders):
     at = AppTest.from_file(str(INSIGHTS_PAGE))
     at.run(timeout=RUN_TIMEOUT)
-    shown = len(at.dataframe)
-
-    at.toggle[0].set_value(True).run(timeout=RUN_TIMEOUT)
 
     assert not at.exception
-    assert len(at.dataframe) == shown + 5
-    tables = {tuple(d.value.columns): d.value for d in at.dataframe[shown:]}
-    shifts = next(t for cols, t in tables.items() if "q" in cols)
+    assert not at.toggle
+    assert {"Other habits fixed", "Readiness"} <= {t.label for t in at.tabs}
+    tables = [d.value for d in at.dataframe]
+    shifts = next(t for t in tables if "q" in t.columns)
     assert len(shifts) == 3 * len(FEATURES)
+    assert any("VIF" in t.columns for t in tables)
+    assert any("training days" in t.columns for t in tables)
 
 
-def test_performance_insights_ranking_follows_data_refresh(patched_loaders, monkeypatch):
-    at = AppTest.from_file(str(INSIGHTS_PAGE))
-    at.run(timeout=RUN_TIMEOUT)
-    before = at.dataframe[0].value["ρ"].to_list()
-
-    middle = (pl.col("lift") == "squat") & pl.int_range(pl.len()).is_between(10, 30)
-    frame = _lift_weekly_features_frame().with_columns(
-        gain_next_8w_pct=pl.when(middle)
-        .then(-10 * pl.col("hard_reps_avg_4w"))
-        .otherwise(pl.col("gain_next_8w_pct"))
-    )
-    monkeypatch.setattr(data, "load_lift_weekly_features", lambda: frame)
-    at.run(timeout=RUN_TIMEOUT)
-
-    assert not at.exception
-    assert at.dataframe[0].value["ρ"].to_list() != before
-
-
-def test_performance_insights_page_handles_empty_features(patched_loaders, monkeypatch):
-    monkeypatch.setattr(data, "load_lift_weekly_features", lambda: pl.DataFrame())
+def test_performance_insights_page_waits_for_the_model_run(patched_loaders, monkeypatch):
+    monkeypatch.setattr(data, "load_insight", lambda name: pl.DataFrame())
     at = AppTest.from_file(str(INSIGHTS_PAGE))
     at.run(timeout=RUN_TIMEOUT)
 
     assert not at.exception
-    assert len(at.info) >= 1
+    assert "not built yet" in at.info[0].value
 
 
 def test_road_to_400_page_computes_total_and_goal(patched_loaders, monkeypatch):

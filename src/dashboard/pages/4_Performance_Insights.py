@@ -9,41 +9,22 @@ import streamlit as st
 
 st.set_page_config(page_title="📊 Performance Insights", page_icon="📊", layout="wide")
 
-from dashboard.config import GOALS, POWERLIFTING_START  # noqa: E402
-from dashboard.data import load_daily_summary, load_lift_weekly_features  # noqa: E402
-from dashboard.lift_checks import (  # noqa: E402
-    ERAS,
-    by_era,
-    coupling,
-    outcome_rate,
-    partial_rho,
-    shift_test,
-    with_below_peak,
-)
+from dashboard.config import GOALS  # noqa: E402
+from dashboard.data import load_insight  # noqa: E402
+from dashboard.export_insights import HISTORIES, TABLES  # noqa: E402
+from dashboard.insights_note import alex_note, for_history  # noqa: E402
+from dashboard.lift_checks import ERAS  # noqa: E402
 from dashboard.lift_features import (  # noqa: E402
     FEATURES,
     LIFTS,
     MIN_N,
     RECOVERY,
-    block_report,
     eligible,
     now_text,
-    rank_features,
-    recovery_shares,
-    typical_weeks,
-    where_now,
 )
+from dashboard.lift_models import TANGLED_VIF  # noqa: E402
 
-ERA = f"Since {POWERLIFTING_START:%b %Y}"
 GAIN = "gain_next_8w_pct"
-
-
-def _cached(fn, spinner: str):
-    # Streamlit's default DataFrame hash skips middle rows, so a refresh could reuse stale results.
-    return st.cache_data(
-        show_spinner=spinner,
-        hash_funcs={pl.DataFrame: lambda df: df.hash_rows().to_numpy().tobytes()},
-    )(fn)
 
 
 def _named(df: pl.DataFrame) -> pl.DataFrame:
@@ -59,29 +40,39 @@ def _spread(df: pl.DataFrame, on: str, cols) -> pl.DataFrame:
 
 
 def _ranking_table(ranked: pl.DataFrame) -> pl.DataFrame:
-    return ranked.with_columns(
-        pl.col("feature").replace_strict(FEATURES),
-        pl.when(pl.col("n") < MIN_N)
-        .then(pl.lit("too few weeks"))
-        .when(pl.col("rho").is_null())
-        .then(pl.lit("no variation"))
-        .when((pl.col("rho_lo") <= 0) & (pl.col("rho_hi") >= 0))
-        .then(pl.lit("could be noise"))
-        .alias("note"),
-        cs.float().round(2),
-    ).rename(
-        {
-            "feature": "Feature",
-            "lo_ub": "lo ≤",
-            "lo_med": "lo med %",
-            "mid_ub": "mid ≤",
-            "mid_med": "mid med %",
-            "hi_med": "hi med %",
-            "spread": "spread %",
-            "rho": "ρ",
-            "rho_lo": "ρ 95% low",
-            "rho_hi": "ρ 95% high",
-        }
+    return (
+        ranked.with_columns(
+            pl.col("feature").replace_strict(FEATURES),
+            pl.when(pl.col("n") < MIN_N)
+            .then(pl.lit("too few weeks"))
+            .when(pl.col("rho").is_null())
+            .then(pl.lit("no variation"))
+            .when(pl.col("link") == "proven")
+            .then(pl.lit("proven"))
+            .when(pl.col("link") == "lead")
+            .then(pl.lit("lead (not proven)"))
+            .otherwise(pl.lit("could be noise"))
+            .alias("note"),
+            cs.float().exclude("p", "p_holm").round(2),
+            pl.col("p", "p_holm").round(4),
+        )
+        .drop("link", "history")
+        .rename(
+            {
+                "feature": "Feature",
+                "lo_ub": "lo ≤",
+                "lo_med": "lo med %",
+                "mid_ub": "mid ≤",
+                "mid_med": "mid med %",
+                "hi_med": "hi med %",
+                "spread": "spread %",
+                "rho": "ρ",
+                "rho_lo": "ρ 95% low",
+                "rho_hi": "ρ 95% high",
+                "n_eff": "effective weeks",
+                "p_holm": "Holm p",
+            }
+        )
     )
 
 
@@ -96,17 +87,15 @@ st.caption("Which training habits came before each lift going up, and where you 
 with st.expander("What the terms mean"):
     st.markdown((Path(__file__).parents[1] / "insights_terms.md").read_text())
 
-weekly = load_lift_weekly_features()
-if weekly.is_empty():
-    st.info("No weekly lift features yet. They appear after the nightly transform runs.")
+tables = {name: load_insight(name) for name in TABLES}
+if tables["ranking"].is_empty():
+    st.info("Insights not built yet. They appear after the nightly model run.")
     st.stop()
-weekly = weekly.join(recovery_shares(load_daily_summary(), GOALS), on="week", how="left")
 
-era = st.radio("History", [ERA, "All history"], horizontal=True, label_visibility="collapsed")
-since = pl.col("week") >= POWERLIFTING_START if era == ERA else pl.lit(True)
-filtered = weekly.filter(since)
-ranking = _cached(rank_features, "Ranking habits...")(filtered)
-now = where_now(filtered, ranking)
+history = st.radio("History", list(HISTORIES), horizontal=True, label_visibility="collapsed")
+t = for_history(tables, history)
+ranking, now = t["ranking"], t["where_now"]
+filtered = t["weekly"].filter(pl.col("week") >= HISTORIES[history])
 
 week, block = now["week"].max(), now["block"].max()
 st.header(f"Where you are now (week of {week}" + (f", Block {block})" if block else ")"))
@@ -156,7 +145,8 @@ for tab, lift in zip(lift_tabs, LIFTS):
             " averaged over the 4 weeks to that week; best is the best heavy e1RM (6 reps or"
             " fewer) over the 6 weeks to it, then 8 weeks later."
         )
-        typical = typical_weeks(filtered, lift, feature).rename(
+        typical = t["typical_weeks"].filter(pl.col("lift") == lift, pl.col("feature") == feature)
+        typical = typical.drop("lift", "feature", "history").rename(
             {
                 "third": "Third",
                 "week": "4 weeks to",
@@ -203,13 +193,10 @@ with recovery_tab:
     )
 
 with notes_tab:
-    st.caption(
-        "Written 8 Dec 2026 from data since 2021. The tables update nightly; this note doesn't."
-    )
-    st.markdown((Path(__file__).parents[1] / "notes_for_alex.md").read_text())
+    st.markdown(alex_note(tables, history))
 
 st.header("Block report card")
-blocks = block_report(weekly)
+blocks = t["block_report"]
 if blocks.is_empty():
     st.info("No training blocks yet. Workouts named 'Block N …' define them.")
 else:
@@ -235,70 +222,95 @@ else:
 
 st.header("Checks behind the ranking")
 st.caption(
-    "Each tab reruns one check on the weeks ranked above, so every verdict can be traced. "
-    "Code: src/dashboard/lift_checks.py, tests: tests/test_lift_checks.py."
+    "Each tab is one check on the weeks ranked above, rerun nightly with the ranking, so every"
+    " verdict can be traced. Code: src/dashboard/lift_checks.py and lift_models.py; tests and"
+    " simulations: tests/test_lift_checks.py and tests/test_lift_models.py."
 )
-if st.toggle("Run the checks (a few seconds the first time)"):
-    checked = with_below_peak(weekly).filter(since)
-    rho = pl.col("rho").round(2)
-    tabs = st.tabs(["Eras", "Confounds", "Shuffled time", "Previous gain", "Missing outcomes"])
-    with tabs[0]:
-        st.caption(
-            "ρ on all history (whatever History is set to), split into three eras; n is eligible "
-            "weeks. Read: a habit that matters keeps its sign in every era. If one era carries "
-            "the whole ρ, it may not apply to how you train now."
-        )
-        eras = by_era(weekly).with_columns(cell=pl.format("{} (n {})", rho, pl.col("n")))
-        st.dataframe(_spread(_named(eras), "era", ERAS), hide_index=True)
-    with tabs[1]:
-        st.caption(
-            "ρ again with two things taken out (partial Spearman): how far the lift sat below its "
-            "26-week best, and the time trend. Read: if ρ falls toward 0, the habit was standing "
-            "in for rebounding from below peak, or for the years passing."
-        )
-        partial = _named(partial_rho(checked)).with_columns(cs.float().round(2))
-        names = {"rho_below_peak_pct": "ρ without below-peak", "rho_week": "ρ without time"}
-        st.dataframe(partial.rename({"rho": "ρ"} | names), hide_index=True)
-    with tabs[2]:
-        st.caption(
-            "Shifts gain against the habit by every offset, wrapping round. That keeps each "
-            "series' own runs but breaks their timing. p is the share of alignments with |ρ| at "
-            "least as big as the real one; q adjusts p for testing every habit and lift at once "
-            "(Benjamini–Hochberg). Both are approximate, since training drifts over the years. "
-            "Read: the smaller q, the stronger the lead; p under 0.05 with a big q is one to watch."
-        )
-        shifts = _cached(shift_test, "Shifting weeks...")(checked)
-        shifts = _named(shifts).with_columns(rho, pl.col("p", "q").round(3))
-        st.dataframe(shifts.rename({"rho": "ρ"}), hide_index=True)
-    with tabs[3]:
-        st.caption(
-            "The last 8 weeks' gain and the next 8 weeks' share this week's best with opposite "
-            "signs, so pure noise already makes their ρ negative. The band comes from 200 "
-            "simulated lifters with flat strength, your heavy-week pattern and your e1RM noise. "
-            "Read: an observed ρ inside or above the band is no sign that a big gain is followed "
-            "by a stall."
-        )
-        noise = _named(coupling(weekly, since)).with_columns(cs.float().round(2))
-        names = {"rho": "ρ observed", "null_med": "noise ρ median", "null_lo": "noise 5%"}
-        names |= {"null_hi": "noise 95%", "noise_sd_pct": "e1RM noise sd %"}
-        st.dataframe(noise.rename(names), hide_index=True)
-    with tabs[4]:
-        st.caption(
-            "Of the weeks with 2+ days of the lift and a heavy best, the share that also has a "
-            "gain 8 weeks later, by third of the habit. Read: shares that differ a lot between "
-            "thirds mean weeks drop out unevenly (no heavy set later, time off), which can bias ρ."
-        )
-        share = (pl.col("with_outcome") * 100).round().cast(pl.Int64)
-        rates = outcome_rate(checked).with_columns(
-            cell=pl.format("{}% of {}", share, pl.col("weeks"))
-        )
-        st.dataframe(_spread(_named(rates), "third", ("lo", "mid", "hi")), hide_index=True)
+rho = pl.col("rho").round(2)
+tabs = st.tabs(
+    ["Eras", "Confounds", "Shuffled time", "Previous gain", "Missing outcomes"]
+    + ["Other habits fixed", "Readiness"]
+)
+with tabs[0]:
+    st.caption(
+        "ρ within the chosen history, split into three eras; n is eligible weeks. Read: a habit "
+        "that matters keeps its sign in every era. If one era carries the whole ρ, it may not "
+        "apply to how you train now."
+    )
+    eras = t["by_era"].with_columns(cell=pl.format("{} (n {})", rho, pl.col("n")))
+    st.dataframe(_spread(_named(eras), "era", ERAS), hide_index=True)
+with tabs[1]:
+    st.caption(
+        "ρ again with two things taken out (partial Spearman): how far the lift sat below its "
+        "26-week best, and the time trend. Read: if ρ falls toward 0, the habit was standing "
+        "in for rebounding from below peak, or for the years passing."
+    )
+    partial = _named(t["partial_rho"].drop("history")).with_columns(cs.float().round(2))
+    names = {"rho_below_peak_pct": "ρ without below-peak", "rho_week": "ρ without time"}
+    st.dataframe(partial.rename({"rho": "ρ"} | names), hide_index=True)
+with tabs[2]:
+    st.caption(
+        "Shifts gain against the habit by every offset, wrapping round. That keeps each "
+        "series' own runs but breaks their timing. p is the share of alignments with |ρ| at "
+        "least as big as the real one; q adjusts p for testing every habit and lift at once "
+        "(Benjamini–Hochberg). Both are approximate, since training drifts over the years. "
+        "Read: the smaller q, the stronger the lead; p under 0.05 with a big q is one to watch."
+    )
+    shifts = _named(t["shift_test"].drop("history")).with_columns(rho, pl.col("p", "q").round(3))
+    st.dataframe(shifts.rename({"rho": "ρ"}), hide_index=True)
+with tabs[3]:
+    st.caption(
+        "The last 8 weeks' gain and the next 8 weeks' share this week's best with opposite "
+        "signs, so pure noise already makes their ρ negative. The band comes from 200 "
+        "simulated lifters with flat strength, your heavy-week pattern and your e1RM noise. "
+        "Read: an observed ρ inside or above the band is no sign that a big gain is followed "
+        "by a stall."
+    )
+    noise = _named(t["coupling"].drop("history")).with_columns(cs.float().round(2))
+    names = {"rho": "ρ observed", "null_med": "noise ρ median", "null_lo": "noise 5%"}
+    names |= {"null_hi": "noise 95%", "noise_sd_pct": "e1RM noise sd %"}
+    st.dataframe(noise.rename(names), hide_index=True)
+with tabs[4]:
+    st.caption(
+        "Of the weeks with 2+ days of the lift and a heavy best, the share that also has a "
+        "gain 8 weeks later, by third of the habit. Read: shares that differ a lot between "
+        "thirds mean weeks drop out unevenly (no heavy set later, time off), which can bias ρ."
+    )
+    share = (pl.col("with_outcome") * 100).round().cast(pl.Int64)
+    rates = t["outcome_rate"].with_columns(cell=pl.format("{}% of {}", share, pl.col("weeks")))
+    st.dataframe(_spread(_named(rates), "third", ("lo", "mid", "hi")), hide_index=True)
+with tabs[5]:
+    st.caption(
+        "Each habit's ρ with the lift's other training habits held fixed at once, tested on "
+        f"effective weeks. VIF is how much the habit moves with the others; over {TANGLED_VIF:g}"
+        " it can't be told apart from them, so it's marked tangled and gets no p. Read: a habit"
+        " that keeps its ρ here isn't just standing in for another habit."
+    )
+    joint = _named(t["joint_model"].drop("history")).with_columns(
+        pl.when(pl.col("vif") > TANGLED_VIF).then(pl.lit("tangled")).alias("note"),
+        cs.float().exclude("p").round(2),
+        pl.col("p").round(4),
+    )
+    names = {"rho": "ρ", "lo": "ρ 95% low", "hi": "ρ 95% high", "n_eff": "effective weeks"}
+    st.dataframe(joint.rename(names | {"vif": "VIF"}), hide_index=True)
+with tabs[6]:
+    st.caption(
+        "Each training day's readiness score against how close that day's top sets came to the"
+        " recent best (mean % of best across lifts). Low and high: the median % of best on days"
+        " below and at or above the median score. Read: a ρ near 0 means the score didn't tell"
+        " you how the session would go."
+    )
+    ready = t["readiness"].drop("history").with_columns(cs.float().round(2))
+    names = {"n_dates": "training days", "n_eff": "effective days", "rho": "ρ"}
+    names |= {"lo": "ρ 95% low", "hi": "ρ 95% high", "low_med": "low %", "high_med": "high %"}
+    st.dataframe(ready.rename(names), hide_index=True)
 
 st.caption(
     "Gain = change in the best heavy (≤6 reps) comp e1RM over 6 weeks, 8 weeks ahead. "
     "Only weeks with a heavy comp set now and 8 weeks later count, and ≥ 2 days of the lift "
-    "in the last 4 weeks. Consecutive weeks overlap, so the ρ interval resamples 12-week runs "
-    f"of weeks (stationary block bootstrap); with {3 * len(FEATURES)} rows, one or two "
-    "intervals can miss 0 by chance. These are associations, not causes. A high-rep phase "
-    "holds the heavy best down, which flatters the phase after it."
+    "in the last 4 weeks. Consecutive weeks overlap, so each ρ is tested on effective weeks "
+    f"(fewer than calendar weeks), then Holm adjusts for all {3 * len(FEATURES)} habit and lift"
+    " pairs: proven means Holm p under 0.05, a lead means p under 0.05 on its own. These are "
+    "associations, not causes. A high-rep phase holds the heavy best down, which flatters the "
+    "phase after it."
 )

@@ -45,7 +45,7 @@ def _build() -> dict[str, pl.DataFrame]:
 def test_build_makes_every_table_for_every_history():
     tables = _build()
 
-    assert set(tables) == TABLES
+    assert set(tables) == TABLES == set(ei.TABLES)
     for name, df in tables.items():
         if name in ("weekly", "block_report"):
             assert "history" not in df.columns, name
@@ -80,3 +80,9 @@ def test_write_round_trips_tables_including_empty_ones(tmp_path):
 
     assert pl.read_parquet(tmp_path / "full.parquet").equals(tables["full"])
     assert pl.read_parquet(tmp_path / "empty.parquet").schema == tables["empty"].schema
+
+
+def test_write_skips_tables_with_no_columns(tmp_path):
+    ei.write({"none": pl.DataFrame()}, str(tmp_path), duckdb.connect())
+
+    assert not (tmp_path / "none.parquet").exists()

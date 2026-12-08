@@ -30,6 +30,8 @@ from dashboard.lift_features import (
 from dashboard.lift_models import joint_model, readiness_model, session_ratios
 
 HISTORIES = {f"Since {POWERLIFTING_START:%b %Y}": POWERLIFTING_START, "All history": date.min}
+TABLES = ("weekly", "block_report", "ranking", "where_now", "typical_weeks", "by_era")
+TABLES += ("partial_rho", "shift_test", "outcome_rate", "joint_model", "coupling", "readiness")
 
 
 def _per_history(weekly: pl.DataFrame, sessions: pl.DataFrame, readiness: pl.DataFrame, start):
@@ -72,6 +74,8 @@ def build(
 
 def write(tables: dict[str, pl.DataFrame], dest: str, conn: duckdb.DuckDBPyConnection) -> None:
     for name, df in tables.items():
+        if not df.width:  # ponytail: an old file stays; no table ever goes from rows to none
+            continue
         conn.register("insight", df)
         conn.execute(f"COPY insight TO '{dest}/{name}.parquet' (FORMAT parquet)")
         conn.unregister("insight")
