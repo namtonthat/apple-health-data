@@ -209,14 +209,14 @@ path = pl.DataFrame(
 y = alt.Y("total:Q", title="Total (kg)", scale=alt.Scale(zero=False))
 layers = [
     alt.Chart(hist)
-    .mark_line(strokeWidth=3, color="white")
+    .mark_line(strokeWidth=3, color="#636EFA")
     .encode(
         x=alt.X("week:T", title=None),
         y=y,
         tooltip=[alt.Tooltip("week:T", title="Week of"), alt.Tooltip("total:Q", format=".1f")],
     ),
     alt.Chart(path)
-    .mark_line(strokeDash=[6, 4], point=True, color="#EF553B")
+    .mark_line(strokeDash=[6, 4], point=alt.OverlayMarkDef(color="#EF553B"), color="#EF553B")
     .encode(
         x="week:T",
         y=y,
@@ -232,7 +232,7 @@ if meet_pr:
     )
 st.altair_chart(alt.layer(*layers), width="stretch")
 st.caption(
-    "White: best e1RM per lift over the trailing 6 weeks, summed. Red: the goal path. "
+    "Blue: best e1RM per lift over the trailing 6 weeks, summed. Red: the goal path. "
     "Dotted: meet PR. A rebuild usually runs ahead of the line early (getting back to old "
     "bests is faster than passing them), so being ahead in the first checkpoint is expected."
 )
