@@ -21,52 +21,66 @@ _GAIN = "gain_next_8w_pct"
 _ELIGIBLE = pl.col(_GAIN).is_not_null() & (pl.col("days_pw_4w") * 4 >= 2)
 BOOT = 2000
 BLOCK_WEEKS = 12
+_BY = ["lift", "feature"]
+THIRD = (pl.col("value").rank("min").over(_BY) - 1) * 3 // pl.len().over(_BY)
 
 
 def eligible(weekly: pl.DataFrame) -> pl.DataFrame:
     return weekly.filter(_ELIGIBLE)
 
 
-def _stationary_index(n: int, rng: np.random.Generator) -> np.ndarray:
-    """BOOT x n week indices: Politis-Romano stationary bootstrap, mean block BLOCK_WEEKS."""
+def _stationary_index(n: int, rng: np.random.Generator, block: int = BLOCK_WEEKS) -> np.ndarray:
+    """BOOT x n week indices: Politis-Romano stationary bootstrap, mean run `block` weeks."""
     pos = np.arange(n)
     start = rng.integers(0, n, (BOOT, n))
-    new = rng.random((BOOT, n)) < 1 / BLOCK_WEEKS
+    new = rng.random((BOOT, n)) < 1 / block
     new[:, 0] = True
     last = np.maximum.accumulate(np.where(new, pos, 0), axis=1)
     return (np.take_along_axis(start, last, axis=1) + pos - last) % n
 
 
-def _rho_interval(weekly: pl.DataFrame) -> pl.DataFrame:
+def _per_lift(weekly: pl.DataFrame):
+    """Each lift's calendar weeks in order, with its eligibility mask and gain as arrays."""
+    for (lift,), g in sorted(weekly.sort("week").partition_by("lift", as_dict=True).items()):
+        yield (
+            lift,
+            g,
+            g.select(_ELIGIBLE.fill_null(False)).to_series().to_numpy(),
+            g[_GAIN].to_numpy(),
+        )
+
+
+def _row_rho(x: np.ndarray, y: np.ndarray, m: np.ndarray) -> pl.Series:
+    """Spearman rho of x against y within each row, over the cells where m is set."""
+    rep = np.broadcast_to(np.arange(m.shape[0])[:, None], m.shape)
+    return (
+        pl.DataFrame({"rep": rep[m], "x": x[m], "y": y[m]})
+        .group_by("rep")
+        .agg(pl.corr("x", "y", method="spearman").fill_nan(None).alias("r"))
+        .get_column("r")
+    )
+
+
+def _rho_interval(weekly: pl.DataFrame, block: int = BLOCK_WEEKS) -> pl.DataFrame:
     """95% CI on each Spearman rho; resampling calendar weeks keeps overlapping windows together."""
     out = []
-    for (lift,), g in sorted(weekly.sort("week").partition_by("lift", as_dict=True).items()):
-        idx = _stationary_index(g.height, np.random.default_rng(0))
-        rep = np.broadcast_to(np.arange(BOOT)[:, None], idx.shape)
-        ok = g.select(_ELIGIBLE.fill_null(False)).to_series().to_numpy()
-        y = g[_GAIN].to_numpy()
+    for lift, g, ok, y in _per_lift(weekly):
+        idx = _stationary_index(g.height, np.random.default_rng(0), block)
         for f in FEATURES:
             x = g[f].cast(pl.Float64).to_numpy()
-            m = (ok & ~np.isnan(x))[idx]
-            rhos = (
-                pl.DataFrame({"rep": rep[m], "x": x[idx][m], "y": y[idx][m]})
-                .group_by("rep")
-                .agg(pl.corr("x", "y", method="spearman").fill_nan(None).alias("r"))
-                .get_column("r")
-            )
+            rhos = _row_rho(x[idx], y[idx], (ok & ~np.isnan(x))[idx])
             out.append((lift, f, rhos.quantile(0.025), rhos.quantile(0.975)))
     schema = {"lift": pl.String, "feature": pl.String, "rho_lo": pl.Float64, "rho_hi": pl.Float64}
     return pl.DataFrame(out, schema=schema, orient="row")
 
 
 def rank_features(weekly: pl.DataFrame) -> pl.DataFrame:
-    by = ["lift", "feature"]
+    by = _BY
     long = (
         eligible(weekly)
         .unpivot(index=["lift", _GAIN], on=list(FEATURES), variable_name="feature")
         .drop_nulls("value")
-        .with_columns(n=pl.len().over(by))
-        .with_columns(third=(pl.col("value").rank("min").over(by) - 1) * 3 // pl.col("n"))
+        .with_columns(third=THIRD)
     )
     in_third = {t: pl.col("third") == i for i, t in enumerate(_THIRDS)}
     stats = long.group_by(by).agg(

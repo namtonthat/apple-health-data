@@ -301,12 +301,27 @@ def test_performance_insights_page_renders_without_exception(patched_loaders):
     at.run(timeout=RUN_TIMEOUT)
 
     assert not at.exception
-    assert len(at.header) == 3
+    assert len(at.header) == 4
     assert len(at.dataframe) >= 4
     now = {m.value.split("**")[1]: m.value for m in at.markdown if m.value.startswith("**")}
     assert now["Deadlift"].endswith("nothing ranked yet")
     assert now["Bench"].endswith("—")
     assert set(at.dataframe[2].value["note"]) == {"too few weeks"}
+
+
+def test_performance_insights_checks_render_on_toggle(patched_loaders):
+    at = AppTest.from_file(str(INSIGHTS_PAGE))
+    at.run(timeout=RUN_TIMEOUT)
+    shown = len(at.dataframe)
+
+    at.toggle[0].set_value(True).run(timeout=RUN_TIMEOUT)
+
+    assert not at.exception
+    assert len(at.dataframe) == shown + 6
+    tables = {tuple(d.value.columns): d.value for d in at.dataframe[shown:]}
+    shifts = next(t for cols, t in tables.items() if "q" in cols)
+    assert len(shifts) == 18
+    assert next(cols for cols in tables if "12-wk runs" in cols)[-1] == "16-wk runs"
 
 
 def test_performance_insights_ranking_follows_data_refresh(patched_loaders, monkeypatch):
