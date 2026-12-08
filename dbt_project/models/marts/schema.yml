@@ -268,3 +268,78 @@ models:
         description: Most recent competition date
         tests:
           - not_null
+
+  - name: fct_lift_weekly_features
+    description: >
+      Training features per lift per Monday week, for ranking which habits preceded e1RM gains.
+      Grain: one row per lift (squat, bench, deadlift) per week, up to the last complete week.
+    tests:
+      - unique:
+          arguments:
+            column_name: "lift || '-' || week::varchar"
+    columns:
+      - name: lift
+        description: squat, bench or deadlift
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['squat', 'bench', 'deadlift']
+      - name: week
+        description: Monday the week starts
+        tests:
+          - not_null
+      - name: block
+        description: Training block whose start is on or before the week's Sunday; null before Block 15
+      - name: days
+        description: Distinct dates with a working set of the lift family
+      - name: working_sets
+        description: Working sets (normal or failure, weight and reps above zero) of the family
+      - name: hard_sets
+        description: Working sets with e1RM at least 0.8 of the exercise's trailing 84-day best
+      - name: hard_reps
+        description: Sum of reps over hard sets
+      - name: hard_singles
+        description: Hard sets of one rep
+      - name: top_e1rm
+        description: Best e1RM over comp sets of six reps or fewer (singles at face value, else Epley)
+      - name: sessions
+        description: Distinct workout dates of any kind
+      - name: sleep_h
+        description: Mean nightly sleep hours
+      - name: hrv_ms
+        description: Mean HRV
+      - name: protein_g
+        description: Mean daily protein
+      - name: kcal
+        description: Mean daily logged calories
+      - name: weight_kg
+        description: Mean bodyweight
+      - name: days_pw_4w
+        description: Days of the lift per week over the trailing 4 weeks
+      - name: hard_sets_pw_4w
+        description: Hard sets per week over the trailing 4 weeks
+      - name: working_sets_pw_4w
+        description: Working sets per week over the trailing 4 weeks
+      - name: hard_reps_avg_4w
+        description: Reps per hard set over the trailing 4 weeks; null without hard sets
+      - name: singles_share_4w
+        description: Share of hard sets that are singles over the trailing 4 weeks; null without hard sets
+      - name: sessions_pw_4w
+        description: Workout days per week over the trailing 4 weeks
+      - name: sleep_h_4w
+        description: Mean of weekly sleep over the trailing 4 weeks
+      - name: hrv_ms_4w
+        description: Mean of weekly HRV over the trailing 4 weeks
+      - name: protein_g_4w
+        description: Mean of weekly protein over the trailing 4 weeks
+      - name: kcal_4w
+        description: Mean of weekly calories over the trailing 4 weeks
+      - name: bw_change_4w_kg
+        description: Mean bodyweight of weeks t-3..t minus weeks t-7..t-4
+      - name: best_6w
+        description: Max top_e1rm over the trailing 6 weeks
+      - name: gain_prev_8w_pct
+        description: Percent change in best_6w from 8 weeks earlier
+      - name: gain_next_8w_pct
+        description: Percent change in best_6w to 8 weeks later (the outcome); null for the last 8 weeks
