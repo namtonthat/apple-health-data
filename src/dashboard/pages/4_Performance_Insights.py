@@ -66,6 +66,8 @@ def _best_text(best: float | None, change: float | None) -> str:
 
 st.title("📊 Performance Insights")
 st.caption("Which training habits came before each lift going up, and where you are now.")
+with st.expander("What the terms mean"):
+    st.markdown((Path(__file__).parents[1] / "insights_terms.md").read_text())
 
 weekly = load_lift_weekly_features()
 if weekly.is_empty():

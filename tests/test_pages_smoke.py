@@ -314,6 +314,8 @@ def test_performance_insights_page_renders_without_exception(patched_loaders):
     assert set(typical[0]["Third"]) == {"lo", "mid", "hi"}
     assert "Notes for Alex" in [t.label for t in at.tabs]
     assert any("What the data says" in m.value for m in at.markdown)
+    assert "What the terms mean" in [e.label for e in at.expander]
+    assert any("Spearman" in m.value for m in at.markdown)
 
 
 def test_performance_insights_checks_render_on_toggle(patched_loaders):
