@@ -25,6 +25,7 @@ RECOVERY_PAGE = DASHBOARD_DIR / "pages" / "1_Recovery.py"
 NUTRITION_PAGE = DASHBOARD_DIR / "pages" / "2_Nutrition_&_Body.py"
 EXERCISES_PAGE = DASHBOARD_DIR / "pages" / "3_Exercises.py"
 INSIGHTS_PAGE = DASHBOARD_DIR / "pages" / "4_Performance_Insights.py"
+ROAD_PAGE = DASHBOARD_DIR / "pages" / "5_Road_to_400.py"
 
 RUN_TIMEOUT = 30
 
@@ -251,3 +252,16 @@ def test_performance_insights_page_renders_without_exception(patched_loaders):
 
     assert not at.exception
     assert len(at.header) > 0
+
+
+def test_road_to_400_page_computes_total_and_goal(patched_loaders, monkeypatch):
+    weight = pl.DataFrame({"date": [config.today_local()], "avg_7d": [72.5]})
+    monkeypatch.setattr(data, "load_weight_rolling_averages", lambda: weight)
+    at = AppTest.from_file(str(ROAD_PAGE))
+    at.query_params["Bench"] = "125"
+    at.run(timeout=RUN_TIMEOUT)
+
+    assert not at.exception
+    metrics = {m.label: m.value for m in at.metric}
+    assert metrics["Training total"] == "432.7 kg"  # Epley 140x5 + 80x5 + 160x3; warm-up ignored
+    assert metrics["Goal DOTS"] == "405.2"  # 182.5 + 125 (from the URL) + 245 at 72.5 kg
