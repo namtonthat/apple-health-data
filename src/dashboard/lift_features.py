@@ -89,7 +89,9 @@ def corr_test(a: np.ndarray, b: np.ndarray, k: int = 0) -> tuple:
     r = float(np.clip(np.corrcoef(a[both], b[both])[0, 1], -1 + 1e-12, 1 - 1e-12))
     lags = min(n // 5, len(a) - 1)
     acf = [_acf(np.where(both, v, np.nan), lags) for v in (a, b)]
-    n_eff = n / max(1.0, 1 + 2 * float((acf[0] * acf[1]).sum()))
+    # Bartlett for gappy series: a lag counts only as often as it occurs in the used weeks
+    pairs = np.array([(both[:-j] & both[j:]).sum() for j in range(1, lags + 1)]) / n
+    n_eff = n / max(1.0, 1 + 2 * float((pairs * acf[0] * acf[1]).sum()))
     if n_eff - 3 - k <= 1:
         return r, n, n_eff, None, None, None
     se, z = 1 / math.sqrt(n_eff - 3 - k), math.atanh(r)
