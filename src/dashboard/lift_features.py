@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import polars as pl
 
 FEATURES: dict[str, str] = {
@@ -11,17 +12,51 @@ FEATURES: dict[str, str] = {
     "hard_reps_avg_4w": "Reps per hard set",
     "singles_share_4w": "Singles share of hard sets",
     "sessions_pw_4w": "Workout days/wk",
-    "gain_prev_8w_pct": "Gain in previous 8 wks (%)",
 }
 MIN_N = 30
 TOP = 3
 LIFTS = ("squat", "bench", "deadlift")
 _THIRDS = ("lo", "mid", "hi")
 _GAIN = "gain_next_8w_pct"
+_ELIGIBLE = pl.col(_GAIN).is_not_null() & (pl.col("days_pw_4w") * 4 >= 2)
+BOOT = 2000
+BLOCK_WEEKS = 12
 
 
 def eligible(weekly: pl.DataFrame) -> pl.DataFrame:
-    return weekly.filter(pl.col(_GAIN).is_not_null() & (pl.col("days_pw_4w") * 4 >= 2))
+    return weekly.filter(_ELIGIBLE)
+
+
+def _stationary_index(n: int, rng: np.random.Generator) -> np.ndarray:
+    """BOOT x n week indices: Politis-Romano stationary bootstrap, mean block BLOCK_WEEKS."""
+    pos = np.arange(n)
+    start = rng.integers(0, n, (BOOT, n))
+    new = rng.random((BOOT, n)) < 1 / BLOCK_WEEKS
+    new[:, 0] = True
+    last = np.maximum.accumulate(np.where(new, pos, 0), axis=1)
+    return (np.take_along_axis(start, last, axis=1) + pos - last) % n
+
+
+def _rho_interval(weekly: pl.DataFrame) -> pl.DataFrame:
+    """95% CI on each Spearman rho; resampling calendar weeks keeps overlapping windows together."""
+    out = []
+    for (lift,), g in sorted(weekly.sort("week").partition_by("lift", as_dict=True).items()):
+        idx = _stationary_index(g.height, np.random.default_rng(0))
+        rep = np.broadcast_to(np.arange(BOOT)[:, None], idx.shape)
+        ok = g.select(_ELIGIBLE.fill_null(False)).to_series().to_numpy()
+        y = g[_GAIN].to_numpy()
+        for f in FEATURES:
+            x = g[f].cast(pl.Float64).to_numpy()
+            m = (ok & ~np.isnan(x))[idx]
+            rhos = (
+                pl.DataFrame({"rep": rep[m], "x": x[idx][m], "y": y[idx][m]})
+                .group_by("rep")
+                .agg(pl.corr("x", "y", method="spearman").fill_nan(None).alias("r"))
+                .get_column("r")
+            )
+            out.append((lift, f, rhos.quantile(0.025), rhos.quantile(0.975)))
+    schema = {"lift": pl.String, "feature": pl.String, "rho_lo": pl.Float64, "rho_hi": pl.Float64}
+    return pl.DataFrame(out, schema=schema, orient="row")
 
 
 def rank_features(weekly: pl.DataFrame) -> pl.DataFrame:
@@ -43,8 +78,10 @@ def rank_features(weekly: pl.DataFrame) -> pl.DataFrame:
         pl.col(_GAIN).filter(in_third["hi"]).median().alias("hi_med"),
         pl.corr("value", _GAIN, method="spearman").fill_nan(None).alias("rho"),
     )
-    stats = stats.with_columns(spread=pl.col("hi_med") - pl.col("lo_med"))
-    gated = ["lo_ub", "lo_med", "mid_ub", "mid_med", "hi_med", "spread", "rho"]
+    stats = stats.with_columns(spread=pl.col("hi_med") - pl.col("lo_med")).join(
+        _rho_interval(weekly), on=by, how="left"
+    )
+    gated = ["lo_ub", "lo_med", "mid_ub", "mid_med", "hi_med", "spread", "rho", "rho_lo", "rho_hi"]
     return (
         weekly.select("lift")
         .unique()
@@ -96,6 +133,18 @@ def where_now(weekly: pl.DataFrame, ranking: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def now_text(r: dict) -> str:
+    label = FEATURES[r["feature"]]
+    if r["third"] is None:
+        return f"{label} —"
+    if r["third_med"] is None:
+        return f"{label} {r['value']:.2f} (above all eligible weeks)"
+    return (
+        f"{label} {r['value']:.2f} ({r['third']} third, median {r['third_med']:+.1f}%)"
+        f" · best third {r['best_med']:+.1f}%"
+    )
+
+
 def block_report(weekly: pl.DataFrame) -> pl.DataFrame:
     blocks = weekly.filter(pl.col("block").is_not_null()).sort("week")
     if blocks.is_empty():
@@ -105,6 +154,7 @@ def block_report(weekly: pl.DataFrame) -> pl.DataFrame:
         blocks.filter(pl.col("lift") == "squat")
         .group_by("block")
         .agg(
+            pl.col("week").min().alias("start"),
             weeks.alias("weeks"),
             (pl.col("sessions").sum() / weeks).alias("sessions_pw"),
             *(pl.col(c).mean() for c in ("sleep_h", "hrv_ms", "kcal", "protein_g")),
@@ -127,10 +177,10 @@ def block_report(weekly: pl.DataFrame) -> pl.DataFrame:
             )
         )
         report = report.join(per_lift, on="block", how="left")
-    report = report.sort("block").with_columns(
+    report = report.sort("start").with_columns(
         ((pl.col(f"{lift}_best") / pl.col(f"{lift}_best").shift(1) - 1) * 100).alias(
             f"{lift}_change_pct"
         )
         for lift in LIFTS
     )
-    return report.sort("block", descending=True)
+    return report.sort("start", descending=True)

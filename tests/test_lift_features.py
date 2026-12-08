@@ -80,6 +80,7 @@ def test_rank_features_small_n_is_null():
     assert r["n"] == 29
     assert r["lo_med"] is None
     assert r["rho"] is None
+    assert (r["rho_lo"], r["rho_hi"]) == (None, None)
 
 
 def test_rank_features_ties_and_constant():
@@ -103,6 +104,31 @@ def test_rank_features_ties_and_constant():
     assert sessions["n"] == 30
     assert sessions["lo_med"] == 15.5
     assert sessions["rho"] is None
+    assert (sessions["rho_lo"], sessions["rho_hi"]) == (None, None)
+
+
+def test_rank_features_empty_frame():
+    assert lf.rank_features(_weekly([])).height == 0
+
+
+def test_rank_features_rho_interval_brackets_rho():
+    rows = [
+        {
+            "lift": "squat",
+            "week": _wk(i),
+            "days_pw_4w": 1.0,
+            "hard_reps_avg_4w": float(i % 9),
+            "gain_next_8w_pct": float(i % 9) + i % 2,
+        }
+        for i in range(80)
+    ]
+    weekly = _weekly(rows)
+
+    ranking = lf.rank_features(weekly)
+    r = _row(ranking, "squat", "hard_reps_avg_4w")
+
+    assert 0 < r["rho_lo"] < r["rho"] < r["rho_hi"] <= 1
+    assert ranking.equals(lf.rank_features(weekly))
 
 
 def test_where_now_uses_ranking_bounds():
@@ -131,6 +157,45 @@ def test_where_now_uses_ranking_bounds():
     bench = now.filter(pl.col("lift") == "bench").to_dicts()
     assert len(bench) == 1
     assert bench[0]["feature"] is None
+
+
+def test_where_now_value_on_lo_bound_is_lo():
+    rows = [
+        {
+            "lift": "squat",
+            "week": _wk(i),
+            "days_pw_4w": 1.0,
+            "hard_reps_avg_4w": float(i + 1),
+            "gain_next_8w_pct": float(i + 1),
+        }
+        for i in range(30)
+    ]
+    rows.append({"lift": "squat", "week": _wk(30), "days_pw_4w": 1.0, "hard_reps_avg_4w": 10.0})
+    weekly = _weekly(rows)
+
+    now = lf.where_now(weekly, lf.rank_features(weekly))
+
+    assert now.row(0, named=True)["third"] == "lo"
+
+
+def test_now_text_flags_value_above_all_eligible_weeks():
+    rows = [
+        {
+            "lift": "squat",
+            "week": _wk(i),
+            "days_pw_4w": 1.0,
+            "singles_share_4w": min(i / 10, 1.0),
+            "gain_next_8w_pct": float(i),
+        }
+        for i in range(30)
+    ]
+    rows.append({"lift": "squat", "week": _wk(30), "days_pw_4w": 1.0, "singles_share_4w": 1.5})
+    weekly = _weekly(rows)
+
+    now = lf.where_now(weekly, lf.rank_features(weekly)).row(0, named=True)
+
+    assert (now["third"], now["third_med"]) == ("hi", None)
+    assert lf.now_text(now) == "Singles share of hard sets 1.50 (above all eligible weeks)"
 
 
 def test_block_report_rollup():
@@ -166,6 +231,18 @@ def test_block_report_rollup():
     assert by_block[16]["squat_reps_hard"] == 3.0
     assert by_block[16]["bw_change_kg"] == pytest.approx(1.0)
     assert by_block[17]["bw_change_kg"] is None
+
+
+def test_block_report_orders_blocks_by_first_week():
+    rows = [
+        {"lift": "squat", "week": _wk(i), "block": 2 - (i >= 4), "top_e1rm": 100.0 + 10 * (i >= 4)}
+        for i in range(8)
+    ]
+
+    report = lf.block_report(_weekly(rows))
+
+    assert report["block"].to_list() == [1, 2]
+    assert report["squat_change_pct"].to_list() == [pytest.approx(10.0), None]
 
 
 def test_block_report_empty_without_blocks():

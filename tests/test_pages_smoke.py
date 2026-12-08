@@ -17,6 +17,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from dashboard import config, data
+from dashboard.lift_features import FEATURES
 
 DASHBOARD_DIR = Path(__file__).resolve().parents[1] / "src" / "dashboard"
 
@@ -189,12 +190,12 @@ def _e1rm_rolling_total_frame(dates: list[date]) -> pl.DataFrame:
 
 
 def _lift_weekly_features_frame() -> pl.DataFrame:
-    """3 lifts x 45 Monday weeks ending last week; the first 37 are eligible."""
+    """3 lifts x 45 weeks to last week; deadlift too few eligible, latest bench blank."""
     today = config.today_local()
     last_monday = today - timedelta(days=today.weekday() + 7)
     weeks = [last_monday - timedelta(weeks=44 - i) for i in range(45)]
     rows = []
-    for k, lift in enumerate(["squat", "bench", "deadlift"]):
+    for k, (lift, outcomes) in enumerate([("squat", 37), ("bench", 37), ("deadlift", 20)]):
         for i, week in enumerate(weeks):
             v = (i * 7 + k) % 11
             rows.append(
@@ -227,10 +228,13 @@ def _lift_weekly_features_frame() -> pl.DataFrame:
                     "bw_change_4w_kg": 0.1 * (v - 5),
                     "best_6w": 100.0 + 10 * k + i,
                     "gain_prev_8w_pct": float(v - 5),
-                    "gain_next_8w_pct": float((i * 3 + k) % 13 - 4) if i < 37 else None,
+                    "gain_next_8w_pct": float((i * 3 + k) % 13 - 4) if i < outcomes else None,
                 }
             )
-    return pl.DataFrame(rows)
+    latest_bench = (pl.col("lift") == "bench") & (pl.col("week") == pl.col("week").max())
+    return pl.DataFrame(rows).with_columns(
+        pl.when(~latest_bench).then(pl.col(c)).alias(c) for c in FEATURES
+    )
 
 
 @pytest.fixture
@@ -299,6 +303,28 @@ def test_performance_insights_page_renders_without_exception(patched_loaders):
     assert not at.exception
     assert len(at.header) == 3
     assert len(at.dataframe) >= 4
+    now = {m.value.split("**")[1]: m.value for m in at.markdown if m.value.startswith("**")}
+    assert now["Deadlift"].endswith("nothing ranked yet")
+    assert now["Bench"].endswith("—")
+    assert set(at.dataframe[2].value["note"]) == {"too few weeks"}
+
+
+def test_performance_insights_ranking_follows_data_refresh(patched_loaders, monkeypatch):
+    at = AppTest.from_file(str(INSIGHTS_PAGE))
+    at.run(timeout=RUN_TIMEOUT)
+    before = at.dataframe[0].value["ρ"].to_list()
+
+    middle = (pl.col("lift") == "squat") & pl.int_range(pl.len()).is_between(10, 30)
+    frame = _lift_weekly_features_frame().with_columns(
+        gain_next_8w_pct=pl.when(middle)
+        .then(-10 * pl.col("hard_reps_avg_4w"))
+        .otherwise(pl.col("gain_next_8w_pct"))
+    )
+    monkeypatch.setattr(data, "load_lift_weekly_features", lambda: frame)
+    at.run(timeout=RUN_TIMEOUT)
+
+    assert not at.exception
+    assert at.dataframe[0].value["ρ"].to_list() != before
 
 
 def test_performance_insights_page_handles_empty_features(patched_loaders, monkeypatch):
