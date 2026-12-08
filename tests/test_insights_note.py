@@ -102,3 +102,59 @@ def test_sleep_blocks_and_readiness_are_written_up():
     blocks = _section(note, "Last blocks")
     assert blocks.index("Block 1") < blocks.index("Block 2")
     assert "Too few training days with a full readiness score" in _section(note, "Readiness")
+
+
+def test_only_the_primary_history_can_prove():
+    ranking = _planted()["ranking"]
+
+    assert "proven" in ranking.filter(pl.col("history") == SINCE)["link"].to_list()
+    assert "proven" not in ranking.filter(pl.col("history") == ALL)["link"].to_list()
+    assert alex_note(_planted(), ALL).startswith("No habit is proven yet")
+
+
+def test_readiness_with_an_empty_group_still_renders():
+    t = _planted() | {
+        "readiness": _planted()["readiness"].with_columns(
+            n_dates=pl.lit(40), rho=pl.lit(0.1), p=pl.lit(0.5), low_med=pl.lit(None, pl.Float64)
+        )
+    }
+
+    assert "at —% of my recent best" in _section(alex_note(t, SINCE), "Readiness")
+
+
+def _joint_cell(vif: float) -> str:
+    squat = (pl.col("lift") == "squat") & (pl.col("feature") == "hard_reps_avg_4w")
+    joint = _planted()["joint_model"].with_columns(
+        p=pl.when(squat).then(None).otherwise(pl.col("p")),
+        vif=pl.when(squat).then(vif).otherwise(pl.col("vif")),
+    )
+    note = alex_note(_planted() | {"joint_model": joint}, SINCE)
+    row = next(
+        line
+        for line in _section(note, "What the data says").splitlines()
+        if line.startswith("| Squat | Reps per hard set |")
+    )
+    return row.split(" | ")[-1]
+
+
+def test_tangled_means_vif_over_ten():
+    assert _joint_cell(20.0) == "tangled |"
+    assert _joint_cell(2.0) == "— |"
+
+
+def test_last_blocks_are_the_latest_to_start():
+    new = _planted()["block_report"]
+    old = new.with_columns(block=pl.col("block") + 14, start=pl.col("start") - timedelta(weeks=52))
+    blocks = _section(
+        alex_note(_planted() | {"block_report": pl.concat([old, new])}, SINCE), "Last blocks"
+    )
+
+    assert "Block 15 (" not in blocks
+    assert blocks.index("Block 16 (") < blocks.index("Block 1 (") < blocks.index("Block 2 (")
+
+
+def test_counted_states_the_eligibility_rule_and_the_noise_limit():
+    counted = _section(alex_note(_planted(), SINCE), "How I counted")
+
+    assert "a heavy best over the 6 weeks to it and over the 6 weeks to 8 weeks later" in counted
+    assert "when habit and gain swing together" in counted

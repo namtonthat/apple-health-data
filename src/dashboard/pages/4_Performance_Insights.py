@@ -141,7 +141,7 @@ for tab, lift in zip(lift_tabs, LIFTS):
 
         st.caption(
             "Typical weeks: in each third, the 2 weeks whose next-8-week gain sits nearest that"
-            " third's median, at least 12 weeks apart so they share no window. The habit is"
+            " third's median, at least 14 weeks apart so they share no window. The habit is"
             " averaged over the 4 weeks to that week; best is the best heavy e1RM (6 reps or"
             " fewer) over the 6 weeks to it, then 8 weeks later."
         )
@@ -307,10 +307,12 @@ with tabs[6]:
 
 st.caption(
     "Gain = change in the best heavy (≤6 reps) comp e1RM over 6 weeks, 8 weeks ahead. "
-    "Only weeks with a heavy comp set now and 8 weeks later count, and ≥ 2 days of the lift "
+    "Only weeks with a heavy best over the 6 weeks to them and over the 6 weeks to 8 weeks "
+    "later count, and ≥ 2 days of the lift "
     "in the last 4 weeks. Consecutive weeks overlap, so each ρ is tested on effective weeks "
     f"(fewer than calendar weeks), then Holm adjusts for all {3 * len(FEATURES)} habit and lift"
-    " pairs: proven means Holm p under 0.05, a lead means p under 0.05 on its own. These are "
-    "associations, not causes. A high-rep phase holds the heavy best down, which flatters the "
+    " pairs: proven means Holm p under 0.05, a lead means p under 0.05 on its own. Only Since"
+    " Aug 2019 can prove: All history is exploratory, so its links are leads. These are"
+    " associations, not causes. A high-rep phase holds the heavy best down, which flatters the "
     "phase after it."
 )

@@ -6,6 +6,7 @@ import polars as pl
 
 from dashboard.export_insights import HISTORIES
 from dashboard.lift_features import FEATURES, LIFTS, RECOVERY, now_text
+from dashboard.lift_models import TANGLED_VIF
 
 ENDS = ("lo", "hi")
 
@@ -68,7 +69,9 @@ def _joint(joint: pl.DataFrame, r: dict) -> str:
     if rows.is_empty():
         return "—"
     j = rows.row(0, named=True)
-    return "tangled" if j["p"] is None else f"ρ {j['rho']:+.2f}, p {j['p']:.3f}"
+    if j["vif"] is not None and j["vif"] > TANGLED_VIF:
+        return "tangled"
+    return "—" if j["p"] is None else f"ρ {j['rho']:+.2f}, p {j['p']:.3f}"
 
 
 def _data(t: dict[str, pl.DataFrame], linked: pl.DataFrame) -> str:
@@ -143,15 +146,16 @@ def _readiness(r: pl.DataFrame) -> str:
         verdict = "lined up with" if x["p"] < 0.05 else "didn't predict"
         body = (
             f"The morning readiness score {verdict} my top sets. Across {x['n_dates']} training"
-            f" days, sets came in at {x['low_med']:.0f}% of my recent best on lower-readiness"
-            f" days and {x['high_med']:.0f}% on higher ones (ρ {x['rho']:+.2f}, p {x['p']:.2f})."
+            f" days, sets came in at {_f(x['low_med'], '.0f')}% of my recent best on"
+            f" lower-readiness days and {_f(x['high_med'], '.0f')}% on higher ones"
+            f" (ρ {x['rho']:+.2f}, p {x['p']:.2f})."
         )
     return f"#### Readiness\n\n{body}"
 
 
 def _blocks(blocks: pl.DataFrame) -> str:
     lines = []
-    for b in blocks.sort("block").tail(3).to_dicts() if blocks.height else []:
+    for b in blocks.sort("start").tail(3).to_dicts() if blocks.height else []:
         best = ", ".join(
             f"{lift} {_f(b[f'{lift}_best'], '.1f')} kg"
             + ("" if b[f"{lift}_change_pct"] is None else f" ({b[f'{lift}_change_pct']:+.1f}%)")
@@ -186,14 +190,17 @@ def _counted(ranking: pl.DataFrame, history: str) -> str:
     pairs = ranking.filter(pl.col("p").is_not_null()).height
     return (
         "#### How I counted\n\n"
-        f"History: {history}. Eligible weeks (2+ days of the lift in the 4 weeks before, with a"
-        f" heavy set then and 8 weeks later): {weeks}.\n\n"
+        f"History: {history}. Eligible weeks (2+ days of the lift in the 4 weeks before, and a"
+        " heavy best over the 6 weeks to it and over the 6 weeks to 8 weeks later):"
+        f" {weeks}.\n\n"
         "Each habit's Spearman ρ with the next 8 weeks' gain is tested on effective weeks:"
         " neighbouring weeks share most of their windows, so together they count for less than"
         f" separate weeks would. Holm then adjusts for testing {pairs} habit and lift pairs at"
         " once. Proven means Holm's p is under 0.05; a lead is under 0.05 only on its own, so"
-        " some leads are luck. Simulations in tests/test_lift_models.py check that pure noise is"
-        " called proven about 5% of the time at most, and that a planted habit is found.\n\n"
+        " some leads are luck. Simulations in tests/test_lift_models.py check that a planted habit"
+        " is found and that steady noise is called proven under 5% of the time. It runs higher"
+        " (about 8% in a review simulation) when habit and gain swing together, as after time"
+        " off, and small effects are easy to miss.\n\n"
         "Caveats: this is my own log, so it shows what went together, not what caused what. A"
         " high-rep phase holds the heavy best down, which flatters whatever comes next. Habits"
         " that move together (VIF over 10) can't be told apart, so the other-habits check marks"

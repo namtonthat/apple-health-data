@@ -5,6 +5,7 @@ from datetime import date, timedelta
 import duckdb
 import numpy as np
 import polars as pl
+import pytest
 
 from dashboard import export_insights as ei
 from dashboard import lift_features as lf
@@ -86,3 +87,12 @@ def test_write_skips_tables_with_no_columns(tmp_path):
     ei.write({"none": pl.DataFrame()}, str(tmp_path), duckdb.connect())
 
     assert not (tmp_path / "none.parquet").exists()
+
+
+def test_run_fails_when_there_is_nothing_to_model(monkeypatch):
+    monkeypatch.setattr(ei.data, "load_lift_weekly_features", lambda: _weekly([]))
+    for loader in ("load_daily_summary", "load_workout_sets", "load_training_readiness"):
+        monkeypatch.setattr(ei.data, loader, pl.DataFrame)
+
+    with pytest.raises(RuntimeError, match="no weekly lift features"):
+        ei.run()

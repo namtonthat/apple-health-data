@@ -38,6 +38,8 @@ def _per_history(weekly: pl.DataFrame, sessions: pl.DataFrame, readiness: pl.Dat
     since = pl.col("week") >= start
     kept, checked = weekly.filter(since), with_below_peak(weekly).filter(since)
     ranking = rank_features(kept)
+    if start != POWERLIFTING_START:  # exploratory history: its links stay leads
+        ranking = ranking.with_columns(link=pl.col("link").replace("proven", "lead"))
     typical = [
         typical_weeks(kept, lift, f).with_columns(lift=pl.lit(lift), feature=pl.lit(f))
         for lift in LIFTS
@@ -88,5 +90,7 @@ def run() -> None:
         data.load_workout_sets(),
         data.load_training_readiness(),
     )
+    if not tables:
+        raise RuntimeError("no weekly lift features to model; the old tables stay")
     write(tables, data.get_s3_path("insights"), data.get_connection().cursor())
     print(f"insights: {len(tables)} tables, {sum(df.height for df in tables.values())} rows")

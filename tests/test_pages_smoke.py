@@ -337,6 +337,13 @@ def test_performance_insights_page_renders_without_exception(patched_loaders, mo
     )
     hits = next(d.value for d in at.dataframe if "Last 4 weeks" in d.value.columns)
     assert hits["Last 4 weeks"].notna().all()
+    captions = " ".join(c.value for c in at.caption)
+    assert "at least 14 weeks apart" in captions
+    assert "over the 6 weeks to 8 weeks later" in captions
+    assert "Only Since Aug 2019 can prove" in captions
+    legend = " ".join(m.value for m in at.markdown if "Effective weeks" in m.value)
+    assert "over the 6 weeks to 8 weeks later" in legend
+    assert "All history is exploratory" in legend
 
 
 def test_performance_insights_checks_render_without_toggle(patched_loaders):
