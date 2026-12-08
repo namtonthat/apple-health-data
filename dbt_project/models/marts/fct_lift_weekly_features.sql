@@ -106,9 +106,9 @@ lift_weeks as (
         date_trunc('week', workout_date)::date as week,
         count(distinct workout_date) as days,
         count(*) as working_sets,
-        count_if(is_hard) as hard_sets,
-        coalesce(sum(case when is_hard then reps end), 0)::bigint as hard_reps,
-        count_if(is_hard and reps = 1) as hard_singles,
+        count_if(is_hard)::bigint as hard_sets,
+        sum(case when is_hard then reps end)::bigint as hard_reps,
+        count_if(is_hard and reps = 1)::bigint as hard_singles,
         max(case when is_comp and reps <= 6 then e1rm end) as top_e1rm
     from graded_sets
     group by lift, date_trunc('week', workout_date)::date
