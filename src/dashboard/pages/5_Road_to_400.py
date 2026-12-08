@@ -8,8 +8,13 @@ import streamlit as st
 
 st.set_page_config(page_title="🎯 Road to 400", page_icon="🎯", layout="wide")
 
-from dashboard.config import today_local
-from dashboard.data import load_personal_bests, load_weight_rolling_averages, load_workout_sets
+from dashboard.config import POWERLIFTING_START, today_local
+from dashboard.data import (
+    load_lift_weekly_features,
+    load_personal_bests,
+    load_weight_rolling_averages,
+    load_workout_sets,
+)
 
 TARGET_DOTS = 400
 COMP_LIFTS = {
@@ -39,9 +44,9 @@ GOAL_DEFAULTS = {
     "Bench": 120.0,
     "Deadlift": 245.0,
 }
-TARGET_DAYS = {"Squat": 2, "Bench": 3, "Deadlift": 1}
 HEAVY_KG = {"Squat": 145, "Bench": 97.5, "Deadlift": 200}
 MAX_WEEKS_WITHOUT_HEAVY = 2
+REPS_PER_HARD_SET = 5
 MAX_GAP_DAYS = 10
 FIXED_LOADS = [("Bench", 100), ("Bench", 92.5), ("Squat", 140), ("Deadlift", 200)]
 
@@ -257,7 +262,7 @@ st.caption(
 # --- How big an ask each lift is ---
 st.header("How big an ask")
 singles = (
-    work.filter((pl.col("reps") == 1) & (pl.col("day").dt.year() >= 2021))
+    work.filter((pl.col("reps") == 1) & (pl.col("day") >= POWERLIFTING_START))
     .group_by("lift", pl.col("day").dt.year().alias("year"))
     .agg(pl.col("weight_kg").max().alias("best"))
     .sort("lift", "year")
@@ -284,37 +289,46 @@ for lift in LIFTS:
             "Best single": best,
             "Goal": goal[lift],
             "Gain needed": gain,
-            "Best gain in a year (since 2021)": jump,
+            f"Best gain in a year (since {POWERLIFTING_START:%b %Y})": jump,
             "Verdict": verdict,
         }
     )
 st.dataframe(pl.DataFrame(ask), hide_index=True, width="stretch")
 st.caption(
     "Best single from Hevy or a meet. Best gain in a year compares each year's best single "
-    "with the year before."
+    "with the year before. The biggest jumps came in 2019–21: first-year gains and the rebound "
+    "after the 2020 lockdowns."
 )
 
 # --- What the plan asks for, and whether training is doing it ---
 st.header("What the plan asks for")
-recent = expo.filter(pl.col("day") > today - timedelta(days=28))
 window = expo.filter(pl.col("day") > today - timedelta(days=84))
-why_days = {
-    "Squat": "Squat moved best on 2 days a week. Build the second day on back-off volume "
-    "(3–4×4–6), not waves of singles: the last run of singles ended with the knee in Feb 2026.",
-    "Bench": "Both real bench highs (2021, and the 2026 meet prep) came with 2.5–3 bench days "
-    "a week. Any barbell bench counts.",
-    "Deadlift": "Once a week has carried the total. Split it over two days if the sumo triple "
-    "stalls.",
+weekly = load_lift_weekly_features()
+reps_now = (
+    {}
+    if weekly.is_empty()
+    else dict(
+        weekly.filter(pl.col("week") == pl.col("week").max().over("lift"))
+        .select("lift", "hard_reps_avg_4w")
+        .iter_rows()
+    )
+)
+why_reps = {
+    "Squat": "Months averaging more than 5 reps per hard set came before your best squat gains, "
+    "about +6% over the next 8 weeks; at 4 or fewer it barely moved. Back-offs of 6–8 reps, "
+    "singles saved for the peak.",
+    "Deadlift": "Deadlift too: about +5% after months above 5 reps per hard set, flat after "
+    "months of triples and singles. Once a week has carried the total.",
 }
 checks = []
-for lift in LIFTS:
-    days_a_week = recent.filter(pl.col("lift") == lift)["day"].n_unique() / 4
+for lift, why in why_reps.items():
+    reps = reps_now.get(lift.lower())
     checks.append(
         {
-            "Ask": f"{lift} {TARGET_DAYS[lift]} day{'s' if TARGET_DAYS[lift] > 1 else ''} a week",
-            "Now": f"{days_a_week:.2f} a week (last 4 weeks)",
-            "On track": "✅" if days_a_week >= TARGET_DAYS[lift] - 0.25 else "⚠️",
-            "Why": why_days[lift],
+            "Ask": f"{lift} above {REPS_PER_HARD_SET} reps per hard set",
+            "Now": "no hard sets" if reps is None else f"{reps:.1f} (last 4 weeks)",
+            "On track": "✅" if reps is not None and reps > REPS_PER_HARD_SET else "⚠️",
+            "Why": why,
         }
     )
 for lift in LIFTS:
@@ -353,7 +367,7 @@ st.dataframe(pl.DataFrame(checks), hide_index=True, width="stretch")
 # --- Fixed loads ---
 st.header("Fixed loads by year")
 by_year = (
-    work.filter(pl.col("day").dt.year() >= 2021)
+    work.filter(pl.col("day") >= POWERLIFTING_START)
     .group_by(pl.col("day").dt.year().cast(pl.String).alias("Year"))
     .agg(
         [
@@ -375,6 +389,6 @@ by_year = (
 )
 st.dataframe(by_year, hide_index=True, width="stretch")
 st.caption(
-    "Bench has been flat for five years, not capped: the cost is the rebuild after each break. "
+    "Bench has been flat since 2021, not capped: the cost is the rebuild after each break. "
     "From Hevy, which missed some 2023–24 sessions and about half the May–Jul 2026 bench days."
 )

@@ -1,6 +1,5 @@
 """Performance Insights: which training habits came before each lift going up."""
 
-from datetime import date
 from pathlib import Path
 
 import altair as alt
@@ -10,7 +9,8 @@ import streamlit as st
 
 st.set_page_config(page_title="📊 Performance Insights", page_icon="📊", layout="wide")
 
-from dashboard.data import load_lift_weekly_features  # noqa: E402
+from dashboard.config import GOALS, POWERLIFTING_START  # noqa: E402
+from dashboard.data import load_daily_summary, load_lift_weekly_features  # noqa: E402
 from dashboard.lift_checks import (  # noqa: E402
     ERAS,
     RUNS,
@@ -26,15 +26,17 @@ from dashboard.lift_features import (  # noqa: E402
     FEATURES,
     LIFTS,
     MIN_N,
+    RECOVERY,
     block_report,
     eligible,
     now_text,
     rank_features,
+    recovery_shares,
     typical_weeks,
     where_now,
 )
 
-ERA_START = date(2021, 1, 1)
+ERA = f"Since {POWERLIFTING_START:%b %Y}"
 GAIN = "gain_next_8w_pct"
 
 
@@ -58,6 +60,33 @@ def _spread(df: pl.DataFrame, on: str, cols) -> pl.DataFrame:
     return wide.select("Lift", "Feature", cs.by_name(*map(str, cols), require_all=False))
 
 
+def _ranking_table(ranked: pl.DataFrame) -> pl.DataFrame:
+    return ranked.with_columns(
+        pl.col("feature").replace_strict(FEATURES),
+        pl.when(pl.col("n") < MIN_N)
+        .then(pl.lit("too few weeks"))
+        .when(pl.col("rho").is_null())
+        .then(pl.lit("no variation"))
+        .when((pl.col("rho_lo") <= 0) & (pl.col("rho_hi") >= 0))
+        .then(pl.lit("could be noise"))
+        .alias("note"),
+        cs.float().round(2),
+    ).rename(
+        {
+            "feature": "Feature",
+            "lo_ub": "lo ≤",
+            "lo_med": "lo med %",
+            "mid_ub": "mid ≤",
+            "mid_med": "mid med %",
+            "hi_med": "hi med %",
+            "spread": "spread %",
+            "rho": "ρ",
+            "rho_lo": "ρ 95% low",
+            "rho_hi": "ρ 95% high",
+        }
+    )
+
+
 def _best_text(best: float | None, change: float | None) -> str:
     if best is None:
         return "—"
@@ -73,11 +102,10 @@ weekly = load_lift_weekly_features()
 if weekly.is_empty():
     st.info("No weekly lift features yet. They appear after the nightly transform runs.")
     st.stop()
+weekly = weekly.join(recovery_shares(load_daily_summary(), GOALS), on="week", how="left")
 
-era = st.radio(
-    "History", ["Since 2021", "All history"], horizontal=True, label_visibility="collapsed"
-)
-since = pl.col("week") >= ERA_START if era == "Since 2021" else pl.lit(True)
+era = st.radio("History", [ERA, "All history"], horizontal=True, label_visibility="collapsed")
+since = pl.col("week") >= POWERLIFTING_START if era == ERA else pl.lit(True)
 filtered = weekly.filter(since)
 ranking = _cached(rank_features, "Ranking habits...")(filtered)
 now = where_now(filtered, ranking)
@@ -88,43 +116,17 @@ for lift in LIFTS:
     rows = now.filter(pl.col("lift") == lift).to_dicts()
     if not rows:
         continue
-    lines = ["nothing ranked yet"] if rows[0]["feature"] is None else [now_text(r) for r in rows]
+    lines = ["no clear link yet"] if rows[0]["feature"] is None else [now_text(r) for r in rows]
     st.markdown(f"**{lift.title()}**  \n" + "  \n".join(lines))
 
 st.header("What preceded gains")
-*lift_tabs, notes_tab = st.tabs([lift.title() for lift in LIFTS] + ["Notes for Alex"])
+*lift_tabs, recovery_tab, notes_tab = st.tabs(
+    [lift.title() for lift in LIFTS] + ["Sleep & diet", "Notes for Alex"]
+)
 for tab, lift in zip(lift_tabs, LIFTS):
     with tab:
         ranked = ranking.filter(pl.col("lift") == lift)
-        table = (
-            ranked.with_columns(
-                pl.col("feature").replace_strict(FEATURES),
-                pl.when(pl.col("n") < MIN_N)
-                .then(pl.lit("too few weeks"))
-                .when(pl.col("rho").is_null())
-                .then(pl.lit("no variation"))
-                .when((pl.col("rho_lo") <= 0) & (pl.col("rho_hi") >= 0))
-                .then(pl.lit("could be noise"))
-                .alias("note"),
-                cs.float().round(2),
-            )
-            .drop("lift")
-            .rename(
-                {
-                    "feature": "Feature",
-                    "lo_ub": "lo ≤",
-                    "lo_med": "lo med %",
-                    "mid_ub": "mid ≤",
-                    "mid_med": "mid med %",
-                    "hi_med": "hi med %",
-                    "spread": "spread %",
-                    "rho": "ρ",
-                    "rho_lo": "ρ 95% low",
-                    "rho_hi": "ρ 95% high",
-                }
-            )
-        )
-        st.dataframe(table, hide_index=True, width="stretch")
+        st.dataframe(_ranking_table(ranked).drop("lift"), hide_index=True, width="stretch")
 
         feature = st.selectbox(
             "Feature",
@@ -167,6 +169,40 @@ for tab, lift in zip(lift_tabs, LIFTS):
             }
         )
         st.dataframe(typical.with_columns(cs.float().round(2)), hide_index=True, width="stretch")
+
+with recovery_tab:
+    st.caption(
+        f"Goals: sleep {GOALS['sleep_hours']:g} h a night and protein {GOALS['protein_g']:g} g "
+        f"a day. All macros means protein and carbs no more than 10% under {GOALS['protein_g']:g}"
+        f" and {GOALS['carbs_g']:g} g, and fat within 10% of {GOALS['fat_g']:g} g (the Nutrition"
+        " page's green). Each share covers the 4 weeks to a week and needs 14 nights or logged"
+        " days, so it starts when the logs do."
+    )
+    per_week = filtered.unique("week").sort("week")
+    hits = [
+        {
+            "Goal": FEATURES[f],
+            "From": per_week.drop_nulls(f)["week"].min(),
+            "Average": per_week[f].mean(),
+            "Last 4 weeks": per_week[f][-1],
+        }
+        for f in RECOVERY
+    ]
+    st.dataframe(pl.DataFrame(hits).with_columns(cs.float().round(2)), hide_index=True)
+    st.caption(
+        "How each share lined up with the next 8 weeks of each lift; the lift tabs have the "
+        "thirds and the typical weeks. Read: with under two years of logs, a block or a month "
+        "off can move sleep, diet and strength together, so a ρ here can reflect the phase "
+        "rather than the habit."
+    )
+    st.dataframe(
+        _ranking_table(ranking.filter(pl.col("feature").is_in(RECOVERY)))
+        .with_columns(pl.col("lift").str.to_titlecase())
+        .select(
+            pl.col("lift").alias("Lift"), "Feature", "n", "ρ", "ρ 95% low", "ρ 95% high", "note"
+        ),
+        hide_index=True,
+    )
 
 with notes_tab:
     st.caption(
@@ -276,7 +312,7 @@ st.caption(
     "Gain = change in the best heavy (≤6 reps) comp e1RM over 6 weeks, 8 weeks ahead. "
     "Only weeks with a heavy comp set now and 8 weeks later count, and ≥ 2 days of the lift "
     "in the last 4 weeks. Consecutive weeks overlap, so the ρ interval resamples 12-week runs "
-    "of weeks (stationary block bootstrap); with 18 rows, about one interval can miss 0 by "
-    "chance. These are associations, not causes. A high-rep phase holds the heavy best down, "
-    "which flatters the phase after it."
+    f"of weeks (stationary block bootstrap); with {3 * len(FEATURES)} rows, one or two "
+    "intervals can miss 0 by chance. These are associations, not causes. A high-rep phase "
+    "holds the heavy best down, which flatters the phase after it."
 )

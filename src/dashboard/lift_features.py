@@ -14,7 +14,12 @@ FEATURES: dict[str, str] = {
     "hard_reps_avg_4w": "Reps per hard set",
     "singles_share_4w": "Singles share of hard sets",
     "sessions_pw_4w": "Workout days/wk",
+    "sleep_hit_4w": "Share of nights at sleep goal",
+    "protein_hit_4w": "Share of days at protein goal",
+    "macros_hit_4w": "Share of days on all macros",
 }
+RECOVERY = ("sleep_hit_4w", "protein_hit_4w", "macros_hit_4w")
+MIN_DAYS = 14
 MIN_N = 30
 TOP = 3
 LIFTS = ("squat", "bench", "deadlift")
@@ -114,11 +119,50 @@ def rank_features(weekly: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def recovery_shares(daily: pl.DataFrame, goals: dict) -> pl.DataFrame:
+    """Per week, the share of the 4 weeks to it that hit each sleep and diet goal.
+
+    Macros count as hit when all three are green on the Nutrition page: protein and carbs
+    no more than 10% under goal, fat within 10% either way. A share needs 14 nights or
+    logged days (over 500 kcal) in the window.
+    """
+    if daily.is_empty():
+        return pl.DataFrame(schema={"week": pl.Date} | dict.fromkeys(RECOVERY, pl.Float64))
+    logged = pl.col("protein_g").is_not_null() & (pl.col("logged_calories") > 500)
+    floor = {c: pl.col(c) >= 0.9 * goals[c] for c in ("protein_g", "carbs_g")}
+    fat = (pl.col("fat_g") - goals["fat_g"]).abs() <= 0.1 * goals["fat_g"]
+    counts = (
+        daily.select(
+            week=pl.col("date").dt.truncate("1w"),
+            nights=pl.col("sleep_hours") > 0,
+            sleep=pl.col("sleep_hours") >= goals["sleep_hours"],
+            logged=logged,
+            protein=logged & (pl.col("protein_g") >= goals["protein_g"]),
+            macros=logged & floor["protein_g"] & floor["carbs_g"] & fat,
+        )
+        .group_by("week")
+        .agg(pl.exclude("week").sum())
+        .sort("week")
+        .upsample("week", every="1w")
+        .with_columns(pl.exclude("week").fill_null(0).rolling_sum(4, min_samples=1))
+    )
+
+    def share(hits: str, of: str) -> pl.Expr:
+        return pl.when(pl.col(of) >= MIN_DAYS).then(pl.col(hits) / pl.col(of)).cast(pl.Float64)
+
+    return counts.drop_nulls("week").select(
+        "week",
+        sleep_hit_4w=share("sleep", "nights"),
+        protein_hit_4w=share("protein", "logged"),
+        macros_hit_4w=share("macros", "logged"),
+    )
+
+
 def where_now(weekly: pl.DataFrame, ranking: pl.DataFrame) -> pl.DataFrame:
     latest = weekly.filter(pl.col("week") == pl.col("week").max().over("lift"))
     values = latest.unpivot(index="lift", on=list(FEATURES), variable_name="feature")
     top = (
-        ranking.filter((pl.col("n") >= MIN_N) & pl.col("rho").is_not_null())
+        ranking.filter((pl.col("n") >= MIN_N) & ((pl.col("rho_lo") > 0) | (pl.col("rho_hi") < 0)))
         .group_by("lift", maintain_order=True)
         .head(TOP)
         .with_row_index("_order")

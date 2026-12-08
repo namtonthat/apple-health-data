@@ -233,7 +233,7 @@ def _lift_weekly_features_frame() -> pl.DataFrame:
             )
     latest_bench = (pl.col("lift") == "bench") & (pl.col("week") == pl.col("week").max())
     return pl.DataFrame(rows).with_columns(
-        pl.when(~latest_bench).then(pl.col(c)).alias(c) for c in FEATURES
+        pl.when(~latest_bench).then(pl.col(c)).alias(c) for c in FEATURES if c in rows[0]
     )
 
 
@@ -296,7 +296,9 @@ def test_exercises_page_renders_without_exception(patched_loaders):
     assert len(at.header) > 0
 
 
-def test_performance_insights_page_renders_without_exception(patched_loaders):
+def test_performance_insights_page_renders_without_exception(patched_loaders, monkeypatch):
+    daily = _daily_summary_frame(_recent_dates(70))
+    monkeypatch.setattr(data, "load_daily_summary", lambda: daily)
     at = AppTest.from_file(str(INSIGHTS_PAGE))
     at.run(timeout=RUN_TIMEOUT)
 
@@ -304,8 +306,7 @@ def test_performance_insights_page_renders_without_exception(patched_loaders):
     assert len(at.header) == 4
     assert len(at.dataframe) >= 4
     now = {m.value.split("**")[1]: m.value for m in at.markdown if m.value.startswith("**")}
-    assert now["Deadlift"].endswith("nothing ranked yet")
-    assert now["Bench"].endswith("—")
+    assert now["Deadlift"].endswith("no clear link yet")
     rankings = [d.value for d in at.dataframe if "note" in d.value.columns]
     assert set(rankings[2]["note"]) == {"too few weeks"}
     typical = [d.value for d in at.dataframe if "Gain %" in d.value.columns]
@@ -316,6 +317,13 @@ def test_performance_insights_page_renders_without_exception(patched_loaders):
     assert any("What the data says" in m.value for m in at.markdown)
     assert "What the terms mean" in [e.label for e in at.expander]
     assert any("Spearman" in m.value for m in at.markdown)
+    assert "Since Aug 2019" in at.radio[0].options
+    assert "Sleep & diet" in [t.label for t in at.tabs]
+    assert {"Share of nights at sleep goal", "Share of days on all macros"} <= set(
+        rankings[0]["Feature"]
+    )
+    hits = next(d.value for d in at.dataframe if "Last 4 weeks" in d.value.columns)
+    assert hits["Last 4 weeks"].notna().all()
 
 
 def test_performance_insights_checks_render_on_toggle(patched_loaders):
@@ -329,7 +337,7 @@ def test_performance_insights_checks_render_on_toggle(patched_loaders):
     assert len(at.dataframe) == shown + 6
     tables = {tuple(d.value.columns): d.value for d in at.dataframe[shown:]}
     shifts = next(t for cols, t in tables.items() if "q" in cols)
-    assert len(shifts) == 18
+    assert len(shifts) == 3 * len(FEATURES)
     assert next(cols for cols in tables if "12-wk runs" in cols)[-1] == "16-wk runs"
 
 
@@ -371,3 +379,18 @@ def test_road_to_400_page_computes_total_and_goal(patched_loaders, monkeypatch):
     metrics = {m.label: m.value for m in at.metric}
     assert metrics["Training total"] == "432.7 kg"  # Epley 140x5 + 80x5 + 160x3; warm-up ignored
     assert metrics["Goal DOTS"] == "405.2"  # 182.5 + 125 (from the URL) + 245 at 72.5 kg
+
+
+def test_road_to_400_checks_rep_range_not_days(patched_loaders):
+    at = AppTest.from_file(str(ROAD_PAGE))
+    at.run(timeout=RUN_TIMEOUT)
+
+    assert not at.exception
+    checks = next(d.value for d in at.dataframe if "Ask" in d.value.columns)
+    reps = checks[checks["Ask"].str.contains("reps per hard set")]
+    assert reps["Ask"].str.split().str[0].tolist() == ["Squat", "Deadlift"]
+    assert reps["Now"].tolist() == ["2.0 (last 4 weeks)", "3.0 (last 4 weeks)"]
+    assert set(reps["On track"]) == {"⚠️"}
+    assert not checks["Ask"].str.contains("a week").any()
+    ask = next(d.value for d in at.dataframe if "Verdict" in d.value.columns)
+    assert "Best gain in a year (since Aug 2019)" in ask.columns

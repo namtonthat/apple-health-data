@@ -11,7 +11,7 @@ _FLOATS = (
     "days working_sets hard_sets hard_reps hard_singles top_e1rm sessions sleep_h hrv_ms"
     " protein_g kcal weight_kg days_pw_4w hard_sets_pw_4w working_sets_pw_4w hard_reps_avg_4w"
     " singles_share_4w sessions_pw_4w sleep_h_4w hrv_ms_4w protein_g_4w kcal_4w bw_change_4w_kg"
-    " best_6w gain_prev_8w_pct gain_next_8w_pct"
+    " best_6w gain_prev_8w_pct gain_next_8w_pct sleep_hit_4w protein_hit_4w macros_hit_4w"
 ).split()
 _SCHEMA = {"lift": pl.String, "week": pl.Date, "block": pl.Int32} | dict.fromkeys(
     _FLOATS, pl.Float64
@@ -159,6 +159,30 @@ def test_where_now_uses_ranking_bounds():
     assert bench[0]["feature"] is None
 
 
+def test_where_now_skips_links_that_could_be_noise():
+    rows = [
+        {
+            "lift": "squat",
+            "week": _wk(i),
+            "days_pw_4w": 1.0,
+            "hard_reps_avg_4w": float(i + 1),
+            "sleep_hit_4w": (i * 7 % 30) / 30,
+            "gain_next_8w_pct": float(i + 1),
+        }
+        for i in range(30)
+    ]
+    rows.append({"lift": "squat", "week": _wk(30), "days_pw_4w": 1.0, "hard_reps_avg_4w": 12.0})
+    rows.append({"lift": "bench", "week": _wk(30)})
+    weekly = _weekly(rows)
+    ranking = lf.rank_features(weekly)
+    sleep = _row(ranking, "squat", "sleep_hit_4w")
+    assert sleep["rho_lo"] < 0 < sleep["rho_hi"]
+
+    now = lf.where_now(weekly, ranking)
+
+    assert now.filter(pl.col("lift") == "squat")["feature"].to_list() == ["hard_reps_avg_4w"]
+
+
 def test_where_now_value_on_lo_bound_is_lo():
     rows = [
         {
@@ -277,3 +301,54 @@ def test_typical_weeks_nearest_median_gain_and_12_weeks_apart():
 
 def test_typical_weeks_empty_frame():
     assert lf.typical_weeks(_weekly([]), "squat", "hard_reps_avg_4w").height == 0
+
+
+_GOALS = {"sleep_hours": 7.0, "protein_g": 165.0, "carbs_g": 275.0, "fat_g": 60.0}
+
+
+def _daily(days: list[int], **cols) -> pl.DataFrame:
+    """Daily summary rows on 2025-03-03 + each offset; cols map name -> fn(offset)."""
+    base = {"sleep_hours": 7.5, "protein_g": 170.0, "carbs_g": 280.0, "fat_g": 60.0}
+    base |= {"logged_calories": 2300.0}
+    return pl.DataFrame(
+        {"date": [date(2025, 3, 3) + timedelta(days=d) for d in days]}
+        | {c: [cols.get(c, lambda _, v=v: v)(d) for d in days] for c, v in base.items()}
+    )
+
+
+def test_recovery_shares_counts_goal_hits_over_4_weeks():
+    daily = _daily(
+        list(range(28)),
+        sleep_hours=lambda d: 7.5 if d % 2 == 0 else 6.0,
+        protein_g=lambda d: 170.0 if d < 7 else 150.0,
+        carbs_g=lambda d: 260.0 if d < 14 else 200.0,
+        logged_calories=lambda d: 300.0 if d == 27 else 2300.0,
+    )
+    shares = lf.recovery_shares(daily, _GOALS).sort("week")
+
+    assert shares["week"].to_list() == [date(2025, 3, 3) + timedelta(weeks=i) for i in range(4)]
+    week1, week3 = shares.row(1, named=True), shares.row(3, named=True)
+    assert shares.row(0, named=True)["sleep_hit_4w"] is None  # 7 nights, below 14
+    assert week1["sleep_hit_4w"] == pytest.approx(0.5)
+    assert week1["protein_hit_4w"] == pytest.approx(0.5)
+    assert week1["macros_hit_4w"] == pytest.approx(1.0)  # protein and carbs within 10% floor
+    assert week3["sleep_hit_4w"] == pytest.approx(14 / 28)
+    assert week3["protein_hit_4w"] == pytest.approx(7 / 27)  # day 27 under 500 kcal: not logged
+    assert week3["macros_hit_4w"] == pytest.approx(14 / 27)
+
+
+def test_recovery_shares_skip_weeks_with_no_data():
+    shares = lf.recovery_shares(_daily([*range(7), *range(28, 35)]), _GOALS)
+    assert shares.filter(pl.col("week") == date(2025, 3, 31))["sleep_hit_4w"].to_list() == [None]
+
+
+def test_recovery_shares_fat_is_two_sided():
+    shares = lf.recovery_shares(_daily(list(range(14)), fat_g=lambda d: 75.0), _GOALS)
+    assert shares["macros_hit_4w"].to_list()[-1] == 0.0
+
+
+def test_recovery_shares_empty_daily():
+    shares = lf.recovery_shares(pl.DataFrame(), _GOALS)
+    assert shares.height == 0
+    assert set(shares.columns) == {"week", "sleep_hit_4w", "protein_hit_4w", "macros_hit_4w"}
+    assert shares.schema["sleep_hit_4w"] == pl.Float64
