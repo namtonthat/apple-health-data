@@ -1,6 +1,7 @@
 """Performance Insights: which training habits came before each lift going up."""
 
 from datetime import date
+from pathlib import Path
 
 import altair as alt
 import polars as pl
@@ -29,6 +30,7 @@ from dashboard.lift_features import (  # noqa: E402
     eligible,
     now_text,
     rank_features,
+    typical_weeks,
     where_now,
 )
 
@@ -88,11 +90,12 @@ for lift in LIFTS:
     st.markdown(f"**{lift.title()}**  \n" + "  \n".join(lines))
 
 st.header("What preceded gains")
-for tab, lift in zip(st.tabs([lift.title() for lift in LIFTS]), LIFTS):
+*lift_tabs, notes_tab = st.tabs([lift.title() for lift in LIFTS] + ["Notes for Alex"])
+for tab, lift in zip(lift_tabs, LIFTS):
     with tab:
+        ranked = ranking.filter(pl.col("lift") == lift)
         table = (
-            ranking.filter(pl.col("lift") == lift)
-            .with_columns(
+            ranked.with_columns(
                 pl.col("feature").replace_strict(FEATURES),
                 pl.when(pl.col("n") < MIN_N)
                 .then(pl.lit("too few weeks"))
@@ -122,7 +125,11 @@ for tab, lift in zip(st.tabs([lift.title() for lift in LIFTS]), LIFTS):
         st.dataframe(table, hide_index=True, width="stretch")
 
         feature = st.selectbox(
-            "Feature", list(FEATURES), format_func=FEATURES.__getitem__, key=f"feature_{lift}"
+            "Feature",
+            list(FEATURES),
+            index=list(FEATURES).index(ranked["feature"][0]) if ranked.height else 0,
+            format_func=FEATURES.__getitem__,
+            key=f"feature_{lift}",
         )
         points = (
             eligible(filtered)
@@ -140,6 +147,30 @@ for tab, lift in zip(st.tabs([lift.title() for lift in LIFTS]), LIFTS):
             )
         )
         st.altair_chart(chart, width="stretch")
+
+        st.caption(
+            "Typical weeks: in each third, the 2 weeks whose next-8-week gain sits nearest that"
+            " third's median, at least 12 weeks apart so they share no window. The habit is"
+            " averaged over the 4 weeks to that week; best is the best heavy e1RM (6 reps or"
+            " fewer) over the 6 weeks to it, then 8 weeks later."
+        )
+        typical = typical_weeks(filtered, lift, feature).rename(
+            {
+                "third": "Third",
+                "week": "4 weeks to",
+                "value": FEATURES[feature],
+                "best_6w": "Best then kg",
+                "best_after": "Best 8 wk later kg",
+                GAIN: "Gain %",
+            }
+        )
+        st.dataframe(typical.with_columns(cs.float().round(2)), hide_index=True, width="stretch")
+
+with notes_tab:
+    st.caption(
+        "Written 8 Dec 2026 from data since 2021. The tables update nightly; this note doesn't."
+    )
+    st.markdown((Path(__file__).parents[1] / "notes_for_alex.md").read_text())
 
 st.header("Block report card")
 blocks = block_report(weekly)

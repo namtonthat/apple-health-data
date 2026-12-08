@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import numpy as np
 import polars as pl
 
@@ -156,6 +158,40 @@ def now_text(r: dict) -> str:
     return (
         f"{label} {r['value']:.2f} ({r['third']} third, median {r['third_med']:+.1f}%)"
         f" · best third {r['best_med']:+.1f}%"
+    )
+
+
+def typical_weeks(weekly: pl.DataFrame, lift: str, feature: str) -> pl.DataFrame:
+    """Per third of `feature`, the 2 weeks nearest that third's median gain, windows not shared."""
+    gain = pl.col(_GAIN)
+    long = (
+        eligible(weekly)
+        .filter(pl.col("lift") == lift)
+        .select("lift", "week", "best_6w", _GAIN, pl.col(feature).alias("value"))
+        .drop_nulls("value")
+        .with_columns(feature=pl.lit(feature))
+        .with_columns(third=THIRD)
+        .sort((gain - gain.median().over("third")).abs(), "week")
+        .with_row_index()
+    )
+    picked: dict[int, list] = {}
+    keep = []
+    for i, third, week in long.select("index", "third", "week").iter_rows():
+        mine = picked.setdefault(third, [])
+        if len(mine) < 2 and all(abs(week - w) >= timedelta(weeks=4 + 8) for w in mine):
+            mine.append(week)
+            keep.append(i)
+    return (
+        long.filter(pl.col("index").is_in(keep))
+        .sort("third", "week")
+        .select(
+            pl.col("third").replace_strict(dict(enumerate(_THIRDS)), return_dtype=pl.String),
+            "week",
+            "value",
+            "best_6w",
+            (pl.col("best_6w") * (1 + gain / 100)).alias("best_after"),
+            _GAIN,
+        )
     )
 
 

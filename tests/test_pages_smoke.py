@@ -306,7 +306,14 @@ def test_performance_insights_page_renders_without_exception(patched_loaders):
     now = {m.value.split("**")[1]: m.value for m in at.markdown if m.value.startswith("**")}
     assert now["Deadlift"].endswith("nothing ranked yet")
     assert now["Bench"].endswith("—")
-    assert set(at.dataframe[2].value["note"]) == {"too few weeks"}
+    rankings = [d.value for d in at.dataframe if "note" in d.value.columns]
+    assert set(rankings[2]["note"]) == {"too few weeks"}
+    typical = [d.value for d in at.dataframe if "Gain %" in d.value.columns]
+    assert len(typical) == 3
+    assert rankings[0]["Feature"][0] in typical[0].columns
+    assert set(typical[0]["Third"]) == {"lo", "mid", "hi"}
+    assert "Notes for Alex" in [t.label for t in at.tabs]
+    assert any("What the data says" in m.value for m in at.markdown)
 
 
 def test_performance_insights_checks_render_on_toggle(patched_loaders):

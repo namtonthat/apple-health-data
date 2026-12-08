@@ -249,3 +249,31 @@ def test_block_report_empty_without_blocks():
     rows = [{"lift": "squat", "week": _wk(i), "top_e1rm": 100.0} for i in range(4)]
 
     assert lf.block_report(_weekly(rows)).height == 0
+
+
+def test_typical_weeks_nearest_median_gain_and_12_weeks_apart():
+    rows = [
+        {
+            "lift": "squat",
+            "week": _wk(i),
+            "days_pw_4w": 1.0,
+            "best_6w": 100.0,
+            "hard_reps_avg_4w": float(i),
+            "gain_next_8w_pct": float(i % 30),
+        }
+        for i in range(90)
+    ]
+    stray = {"hard_reps_avg_4w": 14.0, "gain_next_8w_pct": 14.5, "best_6w": 100.0}
+    rows.append({"lift": "squat", "week": _wk(90), "days_pw_4w": 0.25} | stray)
+    rows.append({"lift": "bench", "week": _wk(14), "days_pw_4w": 1.0} | stray)
+
+    out = lf.typical_weeks(_weekly(rows), "squat", "hard_reps_avg_4w")
+
+    assert out["third"].to_list() == ["lo", "lo", "mid", "mid", "hi", "hi"]
+    assert out["week"].to_list() == [_wk(i) for i in (14, 26, 44, 56, 74, 86)]
+    assert out["value"].to_list() == [14.0, 26.0, 44.0, 56.0, 74.0, 86.0]
+    assert out["best_after"].to_list() == pytest.approx([114, 126] * 3)
+
+
+def test_typical_weeks_empty_frame():
+    assert lf.typical_weeks(_weekly([]), "squat", "hard_reps_avg_4w").height == 0
