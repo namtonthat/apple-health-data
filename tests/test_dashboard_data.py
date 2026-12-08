@@ -118,6 +118,20 @@ def test_load_parquet_returns_empty_dataframe_on_missing_key(monkeypatch):
     assert result.height == 0
 
 
+def test_load_parquet_reraises_forbidden_with_404_in_path(monkeypatch):
+    conn = _FakeConnection(
+        error=duckdb.HTTPException(
+            "HTTP Error: HTTP GET error on 's3://bucket/404/x' (HTTP 403 Forbidden)"
+        )
+    )
+
+    monkeypatch.setattr(data, "get_connection", lambda: conn)
+    monkeypatch.setattr(data, "get_s3_path", lambda table_name: f"s3://bucket/{table_name}")
+
+    with pytest.raises(duckdb.HTTPException):
+        data.load_parquet("fct_lift_weekly_features")
+
+
 def test_load_parquet_reraises_other_duckdb_errors(monkeypatch):
     conn = _FakeConnection(error=duckdb.CatalogException("Table not found"))
 

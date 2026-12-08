@@ -82,7 +82,7 @@ def load_parquet(
     except duckdb.Error as e:
         if "No files found" in str(e):
             return pl.DataFrame()
-        if isinstance(e, duckdb.HTTPException) and "404" in str(e):
+        if isinstance(e, duckdb.HTTPException) and "HTTP 404" in str(e):
             return pl.DataFrame()
         raise
     finally:
@@ -186,7 +186,7 @@ def load_workout_sets() -> pl.DataFrame:
 def _load_lift_weekly_features(last_updated: str) -> pl.DataFrame:
     return load_parquet(
         "fct_lift_weekly_features",
-        query="SELECT * FROM read_parquet('{path}') WHERE lift IS NOT NULL ORDER BY lift, week",
+        query="SELECT * FROM read_parquet('{path}') ORDER BY lift, week",
     )
 
 
