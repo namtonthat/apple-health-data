@@ -188,6 +188,51 @@ def _e1rm_rolling_total_frame(dates: list[date]) -> pl.DataFrame:
     )
 
 
+def _lift_weekly_features_frame() -> pl.DataFrame:
+    """3 lifts x 45 Monday weeks ending last week; the first 37 are eligible."""
+    today = config.today_local()
+    last_monday = today - timedelta(days=today.weekday() + 7)
+    weeks = [last_monday - timedelta(weeks=44 - i) for i in range(45)]
+    rows = []
+    for k, lift in enumerate(["squat", "bench", "deadlift"]):
+        for i, week in enumerate(weeks):
+            v = (i * 7 + k) % 11
+            rows.append(
+                {
+                    "lift": lift,
+                    "week": week,
+                    "block": 17 if i >= 41 else None,
+                    "days": 1.0 + v % 3,
+                    "working_sets": 4.0 + v,
+                    "hard_sets": 2.0 + v % 4,
+                    "hard_reps": 6.0 + v,
+                    "hard_singles": float(v % 2),
+                    "top_e1rm": 100.0 + 10 * k + i,
+                    "sessions": 3.0 + v % 2,
+                    "sleep_h": 7.0,
+                    "hrv_ms": 50.0 + v,
+                    "protein_g": 150.0,
+                    "kcal": 2400.0,
+                    "weight_kg": 80.0 + i / 10,
+                    "days_pw_4w": 0.5 + v % 3,
+                    "hard_sets_pw_4w": 2.0 + v % 5,
+                    "working_sets_pw_4w": 4.0 + v,
+                    "hard_reps_avg_4w": 2.0 + v / 2,
+                    "singles_share_4w": v / 10,
+                    "sessions_pw_4w": 2.5 + v % 3,
+                    "sleep_h_4w": 7.0,
+                    "hrv_ms_4w": 50.0 + v,
+                    "protein_g_4w": 150.0,
+                    "kcal_4w": 2400.0,
+                    "bw_change_4w_kg": 0.1 * (v - 5),
+                    "best_6w": 100.0 + 10 * k + i,
+                    "gain_prev_8w_pct": float(v - 5),
+                    "gain_next_8w_pct": float((i * 3 + k) % 13 - 4) if i < 37 else None,
+                }
+            )
+    return pl.DataFrame(rows)
+
+
 @pytest.fixture
 def patched_loaders(monkeypatch):
     """Patch every public ``load_*`` wrapper in ``dashboard.data`` to return
@@ -208,6 +253,7 @@ def patched_loaders(monkeypatch):
         "load_big3_prs": _big3_prs_frame(dates),
         "load_personal_bests": _personal_bests_frame(dates),
         "load_e1rm_rolling_total": _e1rm_rolling_total_frame(dates),
+        "load_lift_weekly_features": _lift_weekly_features_frame(),
     }
     for name, frame in frames.items():
         monkeypatch.setattr(data, name, lambda frame=frame: frame)
@@ -251,7 +297,17 @@ def test_performance_insights_page_renders_without_exception(patched_loaders):
     at.run(timeout=RUN_TIMEOUT)
 
     assert not at.exception
-    assert len(at.header) > 0
+    assert len(at.header) == 3
+    assert len(at.dataframe) >= 4
+
+
+def test_performance_insights_page_handles_empty_features(patched_loaders, monkeypatch):
+    monkeypatch.setattr(data, "load_lift_weekly_features", lambda: pl.DataFrame())
+    at = AppTest.from_file(str(INSIGHTS_PAGE))
+    at.run(timeout=RUN_TIMEOUT)
+
+    assert not at.exception
+    assert len(at.info) >= 1
 
 
 def test_road_to_400_page_computes_total_and_goal(patched_loaders, monkeypatch):
