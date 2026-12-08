@@ -2,8 +2,8 @@ name: Export Program Sheet
 
 on:
   schedule:
-    # Tuesday 12:00 Melbourne (02:00 UTC during AEST; 13:00 AEDT in summer).
-    - cron: '0 2 * * TUE'
+    - cron: '0 12 * * TUE'
+      timezone: "Australia/Melbourne"
   workflow_dispatch:
     inputs:
       dry_run:
