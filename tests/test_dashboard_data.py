@@ -103,6 +103,21 @@ def test_load_parquet_returns_empty_dataframe_on_missing_files(monkeypatch):
     assert conn.cursors[0].closed is True
 
 
+def test_load_parquet_returns_empty_dataframe_on_missing_key(monkeypatch):
+    conn = _FakeConnection(
+        error=duckdb.HTTPException(
+            "HTTP Error: HTTP HEAD error checking 's3://bucket/x' (HTTP 404 Not Found)"
+        )
+    )
+
+    monkeypatch.setattr(data, "get_connection", lambda: conn)
+    monkeypatch.setattr(data, "get_s3_path", lambda table_name: f"s3://bucket/{table_name}")
+
+    result = data.load_parquet("fct_lift_weekly_features")
+
+    assert result.height == 0
+
+
 def test_load_parquet_reraises_other_duckdb_errors(monkeypatch):
     conn = _FakeConnection(error=duckdb.CatalogException("Table not found"))
 

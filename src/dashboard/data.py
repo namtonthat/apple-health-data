@@ -82,6 +82,8 @@ def load_parquet(
     except duckdb.Error as e:
         if "No files found" in str(e):
             return pl.DataFrame()
+        if isinstance(e, duckdb.HTTPException) and "404" in str(e):
+            return pl.DataFrame()
         raise
     finally:
         cursor.close()
@@ -178,6 +180,19 @@ def _load_workout_sets(last_updated: str) -> pl.DataFrame:
 def load_workout_sets() -> pl.DataFrame:
     """Load workout sets with the pre-computed est_1rm column."""
     return _load_workout_sets(get_last_updated())
+
+
+@st.cache_data(show_spinner="Loading lift features...")
+def _load_lift_weekly_features(last_updated: str) -> pl.DataFrame:
+    return load_parquet(
+        "fct_lift_weekly_features",
+        query="SELECT * FROM read_parquet('{path}') WHERE lift IS NOT NULL ORDER BY lift, week",
+    )
+
+
+def load_lift_weekly_features() -> pl.DataFrame:
+    """Load weekly training features per lift."""
+    return _load_lift_weekly_features(get_last_updated())
 
 
 @st.cache_data(show_spinner="Loading lift PRs...")
