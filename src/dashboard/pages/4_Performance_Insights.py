@@ -13,12 +13,10 @@ from dashboard.config import GOALS, POWERLIFTING_START  # noqa: E402
 from dashboard.data import load_daily_summary, load_lift_weekly_features  # noqa: E402
 from dashboard.lift_checks import (  # noqa: E402
     ERAS,
-    RUNS,
     by_era,
     coupling,
     outcome_rate,
     partial_rho,
-    run_lengths,
     shift_test,
     with_below_peak,
 )
@@ -243,20 +241,8 @@ st.caption(
 if st.toggle("Run the checks (a few seconds the first time)"):
     checked = with_below_peak(weekly).filter(since)
     rho = pl.col("rho").round(2)
-    tabs = st.tabs(
-        ["Run length", "Eras", "Confounds", "Shuffled time", "Previous gain", "Missing outcomes"]
-    )
+    tabs = st.tabs(["Eras", "Confounds", "Shuffled time", "Previous gain", "Missing outcomes"])
     with tabs[0]:
-        st.caption(
-            "The ρ 95% interval resamples runs of weeks averaging 12 long, because neighbouring "
-            "weeks share most of their 4-week window and their gain. Here it is at other run "
-            "lengths. Read: an interval that clears 0 at only one length depends on that choice."
-        )
-        runs = _cached(run_lengths, "Resampling at four run lengths...")(checked)
-        cell = pl.format("{} to {}", pl.col("rho_lo").round(2), pl.col("rho_hi").round(2))
-        table = _spread(_named(runs.with_columns(cell=cell)), "run", RUNS)
-        st.dataframe(table.rename(lambda c: f"{c}-wk runs" if c.isdigit() else c), hide_index=True)
-    with tabs[1]:
         st.caption(
             "ρ on all history (whatever History is set to), split into three eras; n is eligible "
             "weeks. Read: a habit that matters keeps its sign in every era. If one era carries "
@@ -264,7 +250,7 @@ if st.toggle("Run the checks (a few seconds the first time)"):
         )
         eras = by_era(weekly).with_columns(cell=pl.format("{} (n {})", rho, pl.col("n")))
         st.dataframe(_spread(_named(eras), "era", ERAS), hide_index=True)
-    with tabs[2]:
+    with tabs[1]:
         st.caption(
             "ρ again with two things taken out (partial Spearman): how far the lift sat below its "
             "26-week best, and the time trend. Read: if ρ falls toward 0, the habit was standing "
@@ -273,7 +259,7 @@ if st.toggle("Run the checks (a few seconds the first time)"):
         partial = _named(partial_rho(checked)).with_columns(cs.float().round(2))
         names = {"rho_below_peak_pct": "ρ without below-peak", "rho_week": "ρ without time"}
         st.dataframe(partial.rename({"rho": "ρ"} | names), hide_index=True)
-    with tabs[3]:
+    with tabs[2]:
         st.caption(
             "Shifts gain against the habit by every offset, wrapping round. That keeps each "
             "series' own runs but breaks their timing. p is the share of alignments with |ρ| at "
@@ -284,7 +270,7 @@ if st.toggle("Run the checks (a few seconds the first time)"):
         shifts = _cached(shift_test, "Shifting weeks...")(checked)
         shifts = _named(shifts).with_columns(rho, pl.col("p", "q").round(3))
         st.dataframe(shifts.rename({"rho": "ρ"}), hide_index=True)
-    with tabs[4]:
+    with tabs[3]:
         st.caption(
             "The last 8 weeks' gain and the next 8 weeks' share this week's best with opposite "
             "signs, so pure noise already makes their ρ negative. The band comes from 200 "
@@ -296,7 +282,7 @@ if st.toggle("Run the checks (a few seconds the first time)"):
         names = {"rho": "ρ observed", "null_med": "noise ρ median", "null_lo": "noise 5%"}
         names |= {"null_hi": "noise 95%", "noise_sd_pct": "e1RM noise sd %"}
         st.dataframe(noise.rename(names), hide_index=True)
-    with tabs[5]:
+    with tabs[4]:
         st.caption(
             "Of the weeks with 2+ days of the lift and a heavy best, the share that also has a "
             "gain 8 weeks later, by third of the habit. Read: shares that differ a lot between "

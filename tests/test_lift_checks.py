@@ -7,7 +7,6 @@ import polars as pl
 import pytest
 
 from dashboard import lift_checks as lc
-from dashboard import lift_features as lf
 from tests.test_lift_features import _weekly, _wk
 
 _BY = ["lift", "feature"]
@@ -15,26 +14,6 @@ _BY = ["lift", "feature"]
 
 def _rank(a: np.ndarray) -> np.ndarray:
     return pl.Series(a).rank("average").to_numpy()
-
-
-def test_run_lengths_matches_ranking_at_12_weeks():
-    rows = [
-        {
-            "lift": "squat",
-            "week": _wk(i),
-            "days_pw_4w": 1.0,
-            "hard_reps_avg_4w": float(i % 9),
-            "gain_next_8w_pct": float(i % 9) + i % 2,
-        }
-        for i in range(80)
-    ]
-    weekly = _weekly(rows)
-
-    runs = lc.run_lengths(weekly)
-
-    assert sorted(set(runs["run"])) == [6, 8, 12, 16]
-    twelve = runs.filter(pl.col("run") == 12).drop("run").sort(_BY)
-    assert twelve.equals(lf.rank_features(weekly).select(twelve.columns).sort(_BY))
 
 
 def test_by_era_splits_history():
@@ -141,6 +120,29 @@ def test_shift_test_floor_p_for_perfect_rank_match():
     assert (untested["p"], untested["q"]) == (None, None)
 
 
+def test_shift_test_null_keeps_weeks_whose_own_gain_is_missing():
+    habit = np.random.default_rng(0).permutation(60).astype(float)
+    rows = [
+        {
+            "lift": "squat",
+            "week": _wk(i),
+            "days_pw_4w": 1.0,
+            "hard_reps_avg_4w": habit[i],
+            "gain_next_8w_pct": habit[i] if i % 2 else None,
+        }
+        for i in range(60)
+    ]
+
+    r = (
+        lc.shift_test(_weekly(rows))
+        .filter(pl.col("feature") == "hard_reps_avg_4w")
+        .row(0, named=True)
+    )
+
+    assert (r["n"], r["rho"]) == (30, pytest.approx(1.0))
+    assert r["p"] == pytest.approx(1 / 60)
+
+
 def test_shift_test_p_is_calibrated_over_every_alignment():
     pulse = (np.arange(60) < 10).astype(float)
     ps = []
@@ -232,6 +234,8 @@ def test_outcome_rate_by_third():
     ]
     rows.append({"lift": "squat", "week": _wk(30), "days_pw_4w": 0.25, "hard_reps_avg_4w": 99.0})
     rows.append({"lift": "squat", "week": _wk(31), "days_pw_4w": 1.0, "hard_reps_avg_4w": 99.0})
+    immature = {"lift": "squat", "days_pw_4w": 1.0, "best_6w": 100.0, "hard_reps_avg_4w": 99.0}
+    rows += [immature | {"week": _wk(i)} for i in range(32, 40)]
 
     out = lc.outcome_rate(_weekly(rows)).filter(pl.col("feature") == "hard_reps_avg_4w")
 
@@ -243,7 +247,6 @@ def test_outcome_rate_by_third():
 @pytest.mark.parametrize(
     "check",
     [
-        lc.run_lengths,
         lc.by_era,
         lambda w: lc.partial_rho(lc.with_below_peak(w)),
         lc.shift_test,

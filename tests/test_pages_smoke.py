@@ -334,11 +334,10 @@ def test_performance_insights_checks_render_on_toggle(patched_loaders):
     at.toggle[0].set_value(True).run(timeout=RUN_TIMEOUT)
 
     assert not at.exception
-    assert len(at.dataframe) == shown + 6
+    assert len(at.dataframe) == shown + 5
     tables = {tuple(d.value.columns): d.value for d in at.dataframe[shown:]}
     shifts = next(t for cols, t in tables.items() if "q" in cols)
     assert len(shifts) == 3 * len(FEATURES)
-    assert next(cols for cols in tables if "12-wk runs" in cols)[-1] == "16-wk runs"
 
 
 def test_performance_insights_ranking_follows_data_refresh(patched_loaders, monkeypatch):

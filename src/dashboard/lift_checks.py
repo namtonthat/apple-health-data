@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 import polars as pl
@@ -14,12 +14,10 @@ from dashboard.lift_features import (
     FEATURES,
     THIRD,
     _per_lift,
-    _rho_interval,
     _row_rho,
     eligible,
 )
 
-RUNS = (6, 8, 12, 16)
 ERAS = ("before 2021", "2021–23", "2024 on")
 CONTROLS = ("below_peak_pct", "week")
 SIMS = 200
@@ -27,11 +25,6 @@ SIMS = 200
 
 def _rho(a: str, b: str) -> pl.Expr:
     return pl.corr(a, b, method="spearman")
-
-
-def run_lengths(weekly: pl.DataFrame) -> pl.DataFrame:
-    """The rho interval at each mean bootstrap run length; 12 is the ranking's."""
-    return pl.concat([_rho_interval(weekly, run).with_columns(run=pl.lit(run)) for run in RUNS])
 
 
 def by_era(weekly: pl.DataFrame) -> pl.DataFrame:
@@ -96,20 +89,23 @@ def _bh(p: np.ndarray) -> np.ndarray:
 def shift_test(weekly: pl.DataFrame) -> pl.DataFrame:
     """p over every wrapped shift of gain against the habit; skipping small shifts biases p low."""
     out = []
-    for lift, g, ok, y in _per_lift(weekly):
+    for lift, g, _, y in _per_lift(weekly):
         n = g.height
         shifted = (np.arange(n) - np.arange(1, n)[:, None]) % n
+        trained = g.select(pl.col("days_pw_4w") * 4 >= 2).to_series().fill_null(False).to_numpy()
+        has_gain = ~np.isnan(y)
         for f in FEATURES:
             x = g[f].cast(pl.Float64).to_numpy()
-            has = ok & ~np.isnan(x)
-            rho = _row_rho(x[None], y[None], has[None]).item() if has.any() else None
+            has = trained & ~np.isnan(x)
+            seen = has & has_gain
+            rho = _row_rho(x[None], y[None], seen[None]).item() if seen.any() else None
             null = _row_rho(
-                np.broadcast_to(x, shifted.shape), y[shifted], has & ok[shifted]
+                np.broadcast_to(x, shifted.shape), y[shifted], has & has_gain[shifted]
             ).drop_nulls()
             p = None
             if rho is not None and null.len():
                 p = (1 + (null.abs() >= abs(rho)).sum()) / (1 + null.len())
-            out.append((lift, f, int(has.sum()), rho, p))
+            out.append((lift, f, int(seen.sum()), rho, p))
     schema = {"lift": pl.String, "feature": pl.String, "n": pl.Int64}
     schema |= {"rho": pl.Float64, "p": pl.Float64}
     res = pl.DataFrame(out, schema=schema, orient="row")
@@ -146,9 +142,11 @@ def coupling(weekly: pl.DataFrame, keep: pl.Expr = pl.lit(True)) -> pl.DataFrame
 
 
 def outcome_rate(weekly: pl.DataFrame) -> pl.DataFrame:
-    """Share of trained weeks with a heavy best that also get a gain, by third of each habit."""
+    """Share of trained weeks with a heavy best that also get a gain, by third of each habit.
+    Each lift's last 8 weeks are left out: their gain can't be known yet."""
+    mature = pl.col("week") <= pl.col("week").max().over("lift") - timedelta(weeks=8)
     return (
-        weekly.filter((pl.col("days_pw_4w") * 4 >= 2) & pl.col("best_6w").is_not_null())
+        weekly.filter((pl.col("days_pw_4w") * 4 >= 2) & pl.col("best_6w").is_not_null() & mature)
         .unpivot(index=["lift", _GAIN], on=list(FEATURES), variable_name="feature")
         .drop_nulls("value")
         .with_columns(third=THIRD)

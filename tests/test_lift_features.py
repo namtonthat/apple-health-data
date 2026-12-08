@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+import numpy as np
 import polars as pl
 import pytest
 
@@ -24,6 +25,18 @@ def _weekly(rows: list[dict]) -> pl.DataFrame:
 
 def _wk(i: int) -> date:
     return date(2022, 1, 3) + timedelta(weeks=i)
+
+
+def _perm(i: int) -> float:
+    """1..30 shuffled, so a habit can match gain without both trending through time."""
+    return float(i * 7 % 30 + 1)
+
+
+def _ar(rng: np.random.Generator, n: int, phi: float) -> np.ndarray:
+    x = np.zeros(n)
+    for t in range(1, n):
+        x[t] = phi * x[t - 1] + rng.normal()
+    return x
 
 
 def _row(ranking: pl.DataFrame, lift: str, feature: str) -> dict:
@@ -80,7 +93,7 @@ def test_rank_features_small_n_is_null():
     assert r["n"] == 29
     assert r["lo_med"] is None
     assert r["rho"] is None
-    assert (r["rho_lo"], r["rho_hi"]) == (None, None)
+    assert (r["rho_lo"], r["rho_hi"], r["p"], r["link"]) == (None, None, None, None)
 
 
 def test_rank_features_ties_and_constant():
@@ -104,7 +117,26 @@ def test_rank_features_ties_and_constant():
     assert sessions["n"] == 30
     assert sessions["lo_med"] == 15.5
     assert sessions["rho"] is None
-    assert (sessions["rho_lo"], sessions["rho_hi"]) == (None, None)
+    assert (sessions["rho_lo"], sessions["rho_hi"], sessions["p"]) == (None, None, None)
+
+
+def test_rank_features_ties_can_empty_a_third():
+    rows = [
+        {
+            "lift": "squat",
+            "week": _wk(i),
+            "days_pw_4w": 1.0,
+            "singles_share_4w": 0.0 if i < 20 else i / 30,
+            "gain_next_8w_pct": float(i),
+        }
+        for i in range(30)
+    ]
+
+    r = _row(lf.rank_features(_weekly(rows)), "squat", "singles_share_4w")
+
+    assert (r["lo_ub"], r["lo_med"]) == (0.0, 9.5)
+    assert (r["mid_ub"], r["mid_med"]) == (None, None)
+    assert r["hi_med"] == 24.5
 
 
 def test_rank_features_empty_frame():
@@ -131,15 +163,84 @@ def test_rank_features_rho_interval_brackets_rho():
     assert ranking.equals(lf.rank_features(weekly))
 
 
+def test_corr_test_matches_pearson_on_independent_weeks():
+    rng = np.random.default_rng(0)
+    a = rng.normal(size=400)
+    b = a + rng.normal(size=400)
+
+    r, n, n_eff, p, lo, hi = lf.corr_test(a, b)
+
+    assert r == pytest.approx(np.corrcoef(a, b)[0, 1])
+    assert n == 400
+    assert n_eff > 300
+    assert p < 1e-6
+    assert lo < r < hi
+
+
+def test_corr_test_shrinks_n_for_persistent_series():
+    rng = np.random.default_rng(0)
+    a, b = _ar(rng, 400, 0.9), _ar(rng, 400, 0.9)
+
+    _, n, n_eff, *_ = lf.corr_test(a, b)
+
+    assert n_eff < n / 3
+
+
+def test_corr_test_skips_gaps_and_constants():
+    a = np.array([1.0, np.nan, 3.0, 4.0, 5.0, 6.0])
+    b = np.array([2.0, 9.0, np.nan, 1.0, 5.0, 3.0])
+
+    assert lf.corr_test(a, b)[1] == 4
+    assert lf.corr_test(np.ones(50), np.arange(50.0))[0] is None
+    assert lf.corr_test(np.arange(50.0), np.arange(50.0), k=48)[3] is None
+
+
+def test_midrank_averages_ties_and_keeps_nan():
+    out = lf.midrank(np.array([3.0, 1.0, np.nan, 3.0]))
+
+    assert out[[0, 1, 3]].tolist() == [1.5, 0.0, 1.5]
+    assert np.isnan(out[2])
+
+
+def test_holm_matches_hand_computed():
+    assert lf.holm(np.array([0.01, 0.04, 0.03])).tolist() == pytest.approx([0.03, 0.06, 0.06])
+
+
+def test_rank_features_link_tiers():
+    rng = np.random.default_rng(3)
+    gain = rng.normal(size=200)
+    rows = [
+        {
+            "lift": "squat",
+            "week": _wk(i),
+            "days_pw_4w": 1.0,
+            "hard_reps_avg_4w": gain[i] + 0.3 * rng.normal(),
+            "hard_sets_pw_4w": gain[i] + 6 * rng.normal(),
+            "working_sets_pw_4w": rng.normal(),
+            "gain_next_8w_pct": gain[i],
+        }
+        for i in range(200)
+    ]
+
+    ranking = lf.rank_features(_weekly(rows))
+
+    links = {f: _row(ranking, "squat", f) for f in ("hard_reps_avg_4w", "hard_sets_pw_4w")}
+    assert links["hard_reps_avg_4w"]["link"] == "proven"
+    lead = links["hard_sets_pw_4w"]
+    assert (lead["link"], lead["p"] < 0.05 <= lead["p_holm"]) == ("lead", True)
+    assert _row(ranking, "squat", "working_sets_pw_4w")["link"] is None
+    assert ranking["p_holm"].drop_nulls().len() == 3
+
+
 def test_where_now_uses_ranking_bounds():
     rows = [
         {
             "lift": "squat",
             "week": _wk(i),
             "days_pw_4w": 1.0,
-            "hard_reps_avg_4w": float(i + 1),
-            "singles_share_4w": float(i + 1),
-            "gain_next_8w_pct": float(i + 1),
+            "hard_reps_avg_4w": _perm(i),
+            "singles_share_4w": _perm(i),
+            "gain_next_8w_pct": _perm(i),
         }
         for i in range(30)
     ]
@@ -165,9 +266,9 @@ def test_where_now_skips_links_that_could_be_noise():
             "lift": "squat",
             "week": _wk(i),
             "days_pw_4w": 1.0,
-            "hard_reps_avg_4w": float(i + 1),
-            "sleep_hit_4w": (i * 7 % 30) / 30,
-            "gain_next_8w_pct": float(i + 1),
+            "hard_reps_avg_4w": _perm(i),
+            "sleep_hit_4w": i % 2 / 2,
+            "gain_next_8w_pct": _perm(i),
         }
         for i in range(30)
     ]
@@ -176,7 +277,7 @@ def test_where_now_skips_links_that_could_be_noise():
     weekly = _weekly(rows)
     ranking = lf.rank_features(weekly)
     sleep = _row(ranking, "squat", "sleep_hit_4w")
-    assert sleep["rho_lo"] < 0 < sleep["rho_hi"]
+    assert sleep["link"] is None
 
     now = lf.where_now(weekly, ranking)
 
@@ -189,8 +290,8 @@ def test_where_now_value_on_lo_bound_is_lo():
             "lift": "squat",
             "week": _wk(i),
             "days_pw_4w": 1.0,
-            "hard_reps_avg_4w": float(i + 1),
-            "gain_next_8w_pct": float(i + 1),
+            "hard_reps_avg_4w": _perm(i),
+            "gain_next_8w_pct": _perm(i),
         }
         for i in range(30)
     ]
@@ -208,8 +309,8 @@ def test_now_text_flags_value_above_all_eligible_weeks():
             "lift": "squat",
             "week": _wk(i),
             "days_pw_4w": 1.0,
-            "singles_share_4w": min(i / 10, 1.0),
-            "gain_next_8w_pct": float(i),
+            "singles_share_4w": min(_perm(i) / 10, 1.0),
+            "gain_next_8w_pct": _perm(i),
         }
         for i in range(30)
     ]
@@ -275,7 +376,7 @@ def test_block_report_empty_without_blocks():
     assert lf.block_report(_weekly(rows)).height == 0
 
 
-def test_typical_weeks_nearest_median_gain_and_12_weeks_apart():
+def test_typical_weeks_nearest_median_gain_and_14_weeks_apart():
     rows = [
         {
             "lift": "squat",
@@ -294,9 +395,9 @@ def test_typical_weeks_nearest_median_gain_and_12_weeks_apart():
     out = lf.typical_weeks(_weekly(rows), "squat", "hard_reps_avg_4w")
 
     assert out["third"].to_list() == ["lo", "lo", "mid", "mid", "hi", "hi"]
-    assert out["week"].to_list() == [_wk(i) for i in (14, 26, 44, 56, 74, 86)]
-    assert out["value"].to_list() == [14.0, 26.0, 44.0, 56.0, 74.0, 86.0]
-    assert out["best_after"].to_list() == pytest.approx([114, 126] * 3)
+    assert out["week"].to_list() == [_wk(i) for i in (14, 28, 44, 58, 74, 88)]
+    assert out["value"].to_list() == [14.0, 28.0, 44.0, 58.0, 74.0, 88.0]
+    assert out["best_after"].to_list() == pytest.approx([114, 128] * 3)
 
 
 def test_typical_weeks_empty_frame():

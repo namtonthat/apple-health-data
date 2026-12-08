@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import timedelta
 
 import numpy as np
@@ -26,24 +27,13 @@ LIFTS = ("squat", "bench", "deadlift")
 _THIRDS = ("lo", "mid", "hi")
 _GAIN = "gain_next_8w_pct"
 _ELIGIBLE = pl.col(_GAIN).is_not_null() & (pl.col("days_pw_4w") * 4 >= 2)
-BOOT = 2000
-BLOCK_WEEKS = 12
+ALPHA = 0.05
 _BY = ["lift", "feature"]
 THIRD = (pl.col("value").rank("min").over(_BY) - 1) * 3 // pl.len().over(_BY)
 
 
 def eligible(weekly: pl.DataFrame) -> pl.DataFrame:
     return weekly.filter(_ELIGIBLE)
-
-
-def _stationary_index(n: int, rng: np.random.Generator, block: int = BLOCK_WEEKS) -> np.ndarray:
-    """BOOT x n week indices: Politis-Romano stationary bootstrap, mean run `block` weeks."""
-    pos = np.arange(n)
-    start = rng.integers(0, n, (BOOT, n))
-    new = rng.random((BOOT, n)) < 1 / block
-    new[:, 0] = True
-    last = np.maximum.accumulate(np.where(new, pos, 0), axis=1)
-    return (np.take_along_axis(start, last, axis=1) + pos - last) % n
 
 
 def _per_lift(weekly: pl.DataFrame):
@@ -68,16 +58,65 @@ def _row_rho(x: np.ndarray, y: np.ndarray, m: np.ndarray) -> pl.Series:
     )
 
 
-def _rho_interval(weekly: pl.DataFrame, block: int = BLOCK_WEEKS) -> pl.DataFrame:
-    """95% CI on each Spearman rho; resampling calendar weeks keeps overlapping windows together."""
+def midrank(a: np.ndarray) -> np.ndarray:
+    """0-based ranks with ties averaged; NaN stays NaN."""
+    out = np.full(a.shape, np.nan)
+    ok = ~np.isnan(a)
+    _, inv, cnt = np.unique(a[ok], return_inverse=True, return_counts=True)
+    out[ok] = (np.cumsum(cnt) - cnt + (cnt - 1) / 2)[inv]
+    return out
+
+
+def _acf(a: np.ndarray, lags: int) -> np.ndarray:
+    ok = ~np.isnan(a)
+    d = np.where(ok, a - a[ok].mean(), 0.0)
+    var = (d**2).sum() / ok.sum()
+    out = np.zeros(lags)
+    for j in range(1, lags + 1):
+        both = (ok[:-j] & ok[j:]).sum()
+        if both > 2:
+            out[j - 1] = (d[:-j] * d[j:]).sum() / both / var
+    return out
+
+
+def corr_test(a: np.ndarray, b: np.ndarray, k: int = 0) -> tuple:
+    """(r, n, n_eff, p, lo, hi): Pearson r over weeks with both, tested on the
+    Pyper-Peterman effective n so persistent series don't count every week as new."""
+    both = ~np.isnan(a) & ~np.isnan(b)
+    n = int(both.sum())
+    if n < 3 or a[both].std() == 0 or b[both].std() == 0:
+        return None, n, None, None, None, None
+    r = float(np.clip(np.corrcoef(a[both], b[both])[0, 1], -1 + 1e-12, 1 - 1e-12))
+    lags = min(n // 5, len(a) - 1)
+    acf = [_acf(np.where(both, v, np.nan), lags) for v in (a, b)]
+    n_eff = n / max(1.0, 1 + 2 * float((acf[0] * acf[1]).sum()))
+    if n_eff - 3 - k <= 1:
+        return r, n, n_eff, None, None, None
+    se, z = 1 / math.sqrt(n_eff - 3 - k), math.atanh(r)
+    p = math.erfc(abs(z) / se / math.sqrt(2))
+    return r, n, n_eff, p, math.tanh(z - 1.96 * se), math.tanh(z + 1.96 * se)
+
+
+def holm(p: np.ndarray) -> np.ndarray:
+    order = np.argsort(p)
+    m = len(p)
+    out = np.empty(m)
+    out[order] = np.maximum.accumulate((m - np.arange(m)) * p[order]).clip(max=1)
+    return out
+
+
+def _tests(weekly: pl.DataFrame) -> pl.DataFrame:
     out = []
     for lift, g, ok, y in _per_lift(weekly):
-        idx = _stationary_index(g.height, np.random.default_rng(0), block)
         for f in FEATURES:
             x = g[f].cast(pl.Float64).to_numpy()
-            rhos = _row_rho(x[idx], y[idx], (ok & ~np.isnan(x))[idx])
-            out.append((lift, f, rhos.quantile(0.025), rhos.quantile(0.975)))
-    schema = {"lift": pl.String, "feature": pl.String, "rho_lo": pl.Float64, "rho_hi": pl.Float64}
+            both = ok & ~np.isnan(x)
+            r, _, n_eff, p, lo, hi = corr_test(
+                midrank(np.where(both, x, np.nan)), midrank(np.where(both, y, np.nan))
+            )
+            out.append((lift, f, r, n_eff, p, lo, hi))
+    schema = {"lift": pl.String, "feature": pl.String}
+    schema |= dict.fromkeys(["rho", "n_eff", "p", "rho_lo", "rho_hi"], pl.Float64)
     return pl.DataFrame(out, schema=schema, orient="row")
 
 
@@ -97,13 +136,13 @@ def rank_features(weekly: pl.DataFrame) -> pl.DataFrame:
         pl.col("value").filter(in_third["mid"]).max().alias("mid_ub"),
         pl.col(_GAIN).filter(in_third["mid"]).median().alias("mid_med"),
         pl.col(_GAIN).filter(in_third["hi"]).median().alias("hi_med"),
-        pl.corr("value", _GAIN, method="spearman").fill_nan(None).alias("rho"),
     )
     stats = stats.with_columns(spread=pl.col("hi_med") - pl.col("lo_med")).join(
-        _rho_interval(weekly), on=by, how="left"
+        _tests(weekly), on=by, how="left"
     )
     gated = ["lo_ub", "lo_med", "mid_ub", "mid_med", "hi_med", "spread", "rho", "rho_lo", "rho_hi"]
-    return (
+    gated += ["n_eff", "p"]
+    out = (
         weekly.select("lift")
         .unique()
         .join(pl.DataFrame({"feature": list(FEATURES)}), how="cross")
@@ -111,6 +150,14 @@ def rank_features(weekly: pl.DataFrame) -> pl.DataFrame:
         .with_columns(pl.col("n").fill_null(0))
         .with_columns(pl.when(pl.col("n") >= MIN_N).then(pl.col(c)).alias(c) for c in gated)
         .select(["lift", "feature", "n", *gated])
+    )
+    tested = out.drop_nulls("p")
+    adj = tested.select(by).with_columns(p_holm=pl.Series(holm(tested["p"].to_numpy())))
+    link = pl.when(pl.col("p_holm") < ALPHA).then(pl.lit("proven"))
+    link = link.when(pl.col("p") < ALPHA).then(pl.lit("lead"))
+    return (
+        out.join(adj, on=by, how="left")
+        .with_columns(link=link)
         .sort(
             ["lift", pl.col("rho").abs(), "feature"],
             descending=[False, True, False],
@@ -162,7 +209,8 @@ def where_now(weekly: pl.DataFrame, ranking: pl.DataFrame) -> pl.DataFrame:
     latest = weekly.filter(pl.col("week") == pl.col("week").max().over("lift"))
     values = latest.unpivot(index="lift", on=list(FEATURES), variable_name="feature")
     top = (
-        ranking.filter((pl.col("n") >= MIN_N) & ((pl.col("rho_lo") > 0) | (pl.col("rho_hi") < 0)))
+        ranking.filter(pl.col("link").is_not_null())
+        .sort("lift", "p", "feature")
         .group_by("lift", maintain_order=True)
         .head(TOP)
         .with_row_index("_order")
@@ -189,7 +237,18 @@ def where_now(weekly: pl.DataFrame, ranking: pl.DataFrame) -> pl.DataFrame:
             best_med=pl.max_horizontal(f"{t}_med" for t in _THIRDS),
         )
         .sort(["lift", "_order"], nulls_last=True)
-        .select("lift", "week", "block", "feature", "value", "third", "third_med", "best_med")
+        .select(
+            "lift",
+            "week",
+            "block",
+            "feature",
+            "rho",
+            "link",
+            "value",
+            "third",
+            "third_med",
+            "best_med",
+        )
     )
 
 
@@ -222,7 +281,7 @@ def typical_weeks(weekly: pl.DataFrame, lift: str, feature: str) -> pl.DataFrame
     keep = []
     for i, third, week in long.select("index", "third", "week").iter_rows():
         mine = picked.setdefault(third, [])
-        if len(mine) < 2 and all(abs(week - w) >= timedelta(weeks=4 + 8) for w in mine):
+        if len(mine) < 2 and all(abs(week - w) >= timedelta(weeks=14) for w in mine):
             mine.append(week)
             keep.append(i)
     return (
