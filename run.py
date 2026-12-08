@@ -9,6 +9,7 @@ Usage:
     uv run python run.py ingest hevy apple-health # Specific sources
     uv run python run.py transform               # dbt run
     uv run python run.py export                   # ICS calendar
+    uv run python run.py export-insights          # Performance Insights models to S3
     uv run python run.py all                      # Full pipeline
     uv run python run.py dashboard                # Start Streamlit
     uv run python run.py ingest --date 2026-01-15 # With load label (cosmetic; doesn't filter data)
@@ -159,6 +160,14 @@ def run_export_trmnl() -> None:
     run()
 
 
+def run_export_insights() -> None:
+    """Run the Performance Insights models and write their tables to S3."""
+    load_env()
+    from dashboard.export_insights import run
+
+    run()
+
+
 def run_export_sheet_stage(dry_run: bool, list_tabs: bool) -> None:
     """Fill the weekly program Google Sheet from transformed data."""
     load_env()
@@ -249,6 +258,7 @@ examples:
     # export
     sub.add_parser("export", help="Export ICS calendar to S3")
     sub.add_parser("export-trmnl", help="Write web/data/dashboard.json for the TRMNL")
+    sub.add_parser("export-insights", help="Run Performance Insights models, write to S3")
 
     # all
     p_all = sub.add_parser("all", help="Run full pipeline end-to-end")
@@ -285,6 +295,8 @@ examples:
             run_export()
         case "export-trmnl":
             run_export_trmnl()
+        case "export-insights":
+            run_export_insights()
         case "export-sheet":
             run_export_sheet_stage(args.dry_run, args.list_tabs)
         case "all":

@@ -195,6 +195,16 @@ def load_lift_weekly_features() -> pl.DataFrame:
     return _load_lift_weekly_features(get_last_updated())
 
 
+@st.cache_data(show_spinner="Loading insights...", ttl=3600)
+def _load_insight(name: str, last_updated: str) -> pl.DataFrame:
+    return load_parquet(f"insights/{name}.parquet")
+
+
+def load_insight(name: str) -> pl.DataFrame:
+    """Load one nightly Performance Insights table (see export_insights)."""
+    return _load_insight(name, get_last_updated())
+
+
 @st.cache_data(show_spinner="Loading lift PRs...")
 def _load_big3_prs(last_updated: str) -> pl.DataFrame:
     return load_parquet(

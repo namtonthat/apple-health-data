@@ -128,6 +128,9 @@ jobs:
           git commit -m "chore: refresh trmnl data [skip ci]"
           git push origin HEAD:main
 
+      - name: Model insights
+        run: uv run python run.py export-insights
+
       - name: Summary
         run: |
           echo "## Data Refresh Complete" >> $GITHUB_STEP_SUMMARY
