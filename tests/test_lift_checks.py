@@ -8,6 +8,7 @@ import pytest
 
 from dashboard import lift_checks as lc
 from tests.test_lift_features import _weekly, _wk
+from tests.test_lift_models import BURN, _frame, _gain, _habit, _p
 
 _BY = ["lift", "feature"]
 
@@ -37,18 +38,74 @@ def test_by_era_splits_history():
     assert eras["rho"].to_list() == [pytest.approx(1.0), pytest.approx(-1.0), pytest.approx(1.0)]
 
 
-def test_with_below_peak_tracks_26_week_best():
+def test_with_cycle_tracks_26_week_best():
     rows = [
         {"lift": "squat", "week": _wk(i), "best_6w": best}
         for i, best in enumerate([100.0, 110.0, 99.0])
     ]
     rows.append({"lift": "bench", "week": _wk(0), "best_6w": 50.0})
 
-    out = lc.with_below_peak(_weekly(rows[::-1]))
+    out = lc.with_cycle(_weekly(rows[::-1]))
 
     squat = out.filter(pl.col("lift") == "squat").sort("week")["below_peak_pct"].to_list()
     assert squat == [0.0, 0.0, pytest.approx(-10.0)]
     assert out.filter(pl.col("lift") == "bench")["below_peak_pct"].to_list() == [0.0]
+
+
+def test_with_cycle_counts_weeks_since_a_top_set_near_the_years_best():
+    tops = {"squat": [100.0, 90.0, 98.0, 80.0, None, 101.0], "bench": [None, 50.0]}
+    rows = [
+        {"lift": lift, "week": _wk(i), "top_e1rm": top}
+        for lift, ts in tops.items()
+        for i, top in enumerate(ts)
+    ]
+
+    out = lc.with_cycle(_weekly(rows[::-1]))
+
+    since = {
+        lift: out.filter(pl.col("lift") == lift).sort("week")["weeks_since_peak"].to_list()
+        for lift in tops
+    }
+    assert since == {"squat": [0, 1, 0, 1, 2, 0], "bench": [None, 0]}
+
+
+def _cycle_world(rng: np.random.Generator, beta: float) -> tuple[pl.DataFrame, float | None]:
+    """16-week cycles peaking at week 0: reps per hard set and gain both follow the phase,
+    and gain also follows the reps' own swings by beta. Returns the weeks and the raw p."""
+    n = 320
+    phase = np.digitize(np.arange(n) % 16, lc.PHASES)
+    swing = _habit(rng, n)[BURN:]
+    reps = np.array([4.0, 5.0, 6.0, 6.0])[phase] + 0.5 * swing
+    gain = np.array([-3.0, -1.0, 2.0, 3.0])[phase] + beta * swing + _gain(rng, np.zeros(n + BURN))
+    top = np.where(np.arange(n) % 16 == 0, 100.0, 90.0)
+    cols = {"days_pw_4w": 1.0, "hard_reps_avg_4w": reps, "gain_next_8w_pct": gain}
+    cols |= {"top_e1rm": top, "best_6w": 100 + rng.normal(size=n)}
+    return _frame("squat", cols), _p(reps, gain)
+
+
+def _p_cycle(weekly: pl.DataFrame) -> float:
+    out = lc.partial_rho(lc.with_cycle(weekly))
+    return out.filter(pl.col("feature") == "hard_reps_avg_4w")["p_cycle"].item()
+
+
+def test_cycle_check_flags_a_link_the_cycle_makes():
+    rng = np.random.default_rng(5)
+    raw, cycle = [], []
+    for _ in range(200):
+        weekly, p = _cycle_world(rng, beta=0.0)
+        raw.append(p < 0.05)
+        cycle.append(_p_cycle(weekly) < 0.05)
+
+    assert np.mean(raw) >= 0.9
+    assert np.mean(cycle) <= 0.1
+
+
+def test_cycle_check_keeps_a_habit_that_works_beyond_the_cycle():
+    rng = np.random.default_rng(6)
+
+    hits = [_p_cycle(_cycle_world(rng, beta=0.5)[0]) < 0.05 for _ in range(200)]
+
+    assert np.mean(hits) >= 0.8
 
 
 def _confounded():
@@ -67,7 +124,7 @@ def _confounded():
         }
         for i in range(60)
     ]
-    return x, y, z, _weekly(rows).with_columns(below_peak_pct=pl.Series(z))
+    return x, y, z, _weekly(rows).with_columns(below_peak_pct=pl.Series(z), weeks_since_peak=0)
 
 
 def test_partial_rho_matches_residual_method():
@@ -86,6 +143,7 @@ def test_partial_rho_matches_residual_method():
     assert r["rho"] == pytest.approx(np.corrcoef(_rank(x), _rank(y))[0, 1])
     assert r["rho_below_peak_pct"] == pytest.approx(partial(z))
     assert r["rho_week"] == pytest.approx(partial(np.arange(60.0)))
+    assert r["rho_cycle"] == pytest.approx(partial(z))
 
 
 def test_partial_rho_uses_rows_with_every_control():
@@ -248,7 +306,7 @@ def test_outcome_rate_by_third():
     "check",
     [
         lc.by_era,
-        lambda w: lc.partial_rho(lc.with_below_peak(w)),
+        lambda w: lc.partial_rho(lc.with_cycle(w)),
         lc.shift_test,
         lc.coupling,
         lc.outcome_rate,

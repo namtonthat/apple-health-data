@@ -5,7 +5,7 @@ from __future__ import annotations
 import polars as pl
 
 from dashboard.export_insights import HISTORIES
-from dashboard.lift_features import FEATURES, LIFTS, RECOVERY, now_text
+from dashboard.lift_features import ALPHA, FEATURES, LIFTS, RECOVERY, now_text
 from dashboard.lift_models import TANGLED_VIF
 
 ENDS = ("lo", "hi")
@@ -20,6 +20,13 @@ def for_history(t: dict[str, pl.DataFrame], history: str) -> dict[str, pl.DataFr
 
 def _f(x: float | None, spec: str) -> str:
     return "—" if x is None else format(x, spec)
+
+
+def _cycle_cell(r: dict) -> str:
+    if r["p_cycle"] is None:
+        return "—"
+    verdict = "holds" if r["cycle_holds"] else "may be the cycle"
+    return f"{verdict} (ρ {r['rho_cycle']:+.2f}, p {r['p_cycle']:.3f})"
 
 
 def _habit(r: dict) -> str:
@@ -83,8 +90,8 @@ def _data(t: dict[str, pl.DataFrame], linked: pl.DataFrame) -> str:
             "Median gain over the next 8 weeks, by third of the habit:",
             "",
             "| Lift | Habit | Bottom third | Middle third | Top third | ρ (95% range) | Verdict"
-            " | Same sign every era | Other habits fixed |",
-            "|---|---|---|---|---|---|---|---|---|",
+            " | Cycle taken out | Same sign every era | Other habits fixed |",
+            "|---|---|---|---|---|---|---|---|---|---|",
         ]
         for r in linked.to_dicts():
             verdict = "proven" if r["link"] == "proven" else "lead (not proven)"
@@ -94,7 +101,8 @@ def _data(t: dict[str, pl.DataFrame], linked: pl.DataFrame) -> str:
                 f" | {_f(r['mid_med'], '+.1f')}% (≤ {_f(r['mid_ub'], '.2f')})"
                 f" | {_f(r['hi_med'], '+.1f')}%"
                 f" | {r['rho']:+.2f} ({_f(r['rho_lo'], '+.2f')} to {_f(r['rho_hi'], '+.2f')})"
-                f" | {verdict} | {_era(t['by_era'], r)} | {_joint(t['joint_model'], r)} |"
+                f" | {verdict} | {_cycle_cell(r)} | {_era(t['by_era'], r)}"
+                f" | {_joint(t['joint_model'], r)} |"
             )
         out += [
             "",
@@ -173,7 +181,12 @@ def _ask(linked: pl.DataFrame) -> str:
     lines = []
     for r in best.sort(pl.col("lift").replace_strict(LIFTS, range(len(LIFTS)))).to_dicts():
         way = "up" if r["rho"] > 0 else "down"
-        end = "." if r["link"] == "proven" else " (a lead, not proven: test it)."
+        if r["cycle_holds"] is False:
+            end = " (it may be the peak-and-rebuild cycle, not the habit: test it)."
+        elif r["link"] == "proven":
+            end = "."
+        else:
+            end = " (a lead, not proven: test it)."
         lines.append(f"- {r['lift'].title()}: push {FEATURES[r['feature']].lower()} {way}{end}")
     tail = (
         "Anything not listed is your call: my data shows no clear link either way."
@@ -201,8 +214,11 @@ def _counted(ranking: pl.DataFrame, history: str) -> str:
         " is found and that steady noise is called proven under 5% of the time. It runs higher"
         " (about 8% in a review simulation) when habit and gain swing together, as after time"
         " off, and small effects are easy to miss.\n\n"
-        "Caveats: this is my own log, so it shows what went together, not what caused what. A"
-        " high-rep phase holds the heavy best down, which flatters whatever comes next. Habits"
+        "Caveats: this is my own log, so it shows what went together, not what caused what."
+        " After a peak my heavy best dips and climbs back, which flatters whatever I do in the"
+        " rebuild. So each link is tested again with the cycle taken out (weeks since a top set"
+        " within 2.5% of my best over the past year, and how far below my 26-week best I was);"
+        ' "may be the cycle" means it no longer has p under 0.05 once that\'s done. Habits'
         " that move together (VIF over 10) can't be told apart, so the other-habits check marks"
         " them tangled."
     )
@@ -211,7 +227,17 @@ def _counted(ranking: pl.DataFrame, history: str) -> str:
 def alex_note(t: dict[str, pl.DataFrame], history: str) -> str:
     """The note for one history, from the tables `export_insights.build` makes."""
     h = for_history(t, history)
-    linked = h["ranking"].filter(pl.col("link").is_not_null()).sort("p")
+    cycle = h["partial_rho"].select("lift", "feature", "rho_cycle", "p_cycle")
+    linked = (
+        h["ranking"]
+        .filter(pl.col("link").is_not_null())
+        .join(cycle, on=["lift", "feature"], how="left")
+        .with_columns(
+            cycle_holds=(pl.col("p_cycle") < ALPHA)
+            & (pl.col("rho_cycle").sign() == pl.col("rho").sign())
+        )
+        .sort("p")
+    )
     return "\n\n".join(
         [
             _lead(linked),

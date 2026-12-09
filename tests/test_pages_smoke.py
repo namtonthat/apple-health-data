@@ -344,6 +344,8 @@ def test_performance_insights_page_renders_without_exception(patched_loaders, mo
     legend = " ".join(m.value for m in at.markdown if "Effective weeks" in m.value)
     assert "over the 6 weeks to 8 weeks later" in legend
     assert "All history is exploratory" in legend
+    assert "may be the cycle" in legend
+    assert "Confounds tests every link with that cycle taken out" in captions
 
 
 def test_performance_insights_checks_render_without_toggle(patched_loaders):
@@ -358,6 +360,8 @@ def test_performance_insights_checks_render_without_toggle(patched_loaders):
     assert len(shifts) == 3 * len(FEATURES)
     assert any("VIF" in t.columns for t in tables)
     assert any("training days" in t.columns for t in tables)
+    assert any("p without the cycle" in t.columns for t in tables)
+    assert any("weeks since a top set" in c.value for c in at.caption)
 
 
 def test_performance_insights_page_waits_for_the_model_run(patched_loaders, monkeypatch):

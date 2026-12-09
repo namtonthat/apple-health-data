@@ -15,11 +15,16 @@ from dashboard.lift_features import (
     THIRD,
     _per_lift,
     _row_rho,
+    corr_test,
     eligible,
+    midrank,
 )
+from dashboard.lift_models import _resid
 
 ERAS = ("before 2021", "2021–23", "2024 on")
 CONTROLS = ("below_peak_pct", "week")
+PEAK_SHARE = 0.975
+PHASES = (4, 8, 12)
 SIMS = 200
 
 
@@ -47,16 +52,47 @@ def by_era(weekly: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def with_below_peak(weekly: pl.DataFrame) -> pl.DataFrame:
-    """Adds how far best_6w sits below its 26-week high; run on full history, then filter."""
-    best = pl.col("best_6w")
+def with_cycle(weekly: pl.DataFrame) -> pl.DataFrame:
+    """Adds where each week sits in the cycle, from past weeks only: how far best_6w sits below
+    its 26-week high, and weeks since a top set within 2.5% of the past year's best.
+    Run on full history, then filter."""
+    best, top = pl.col("best_6w"), pl.col("top_e1rm")
+    peak = pl.when(top >= PEAK_SHARE * top.rolling_max(52, min_samples=1)).then(pl.col("week"))
     return weekly.sort("lift", "week").with_columns(
-        below_peak_pct=((best / best.rolling_max(26, min_samples=1) - 1) * 100).over("lift")
+        below_peak_pct=((best / best.rolling_max(26, min_samples=1) - 1) * 100).over("lift"),
+        weeks_since_peak=((pl.col("week") - peak.forward_fill()).dt.total_days() // 7).over("lift"),
     )
 
 
+def _cycle(weekly: pl.DataFrame) -> pl.DataFrame:
+    """Partial Spearman rho and p of each habit with gain, phase since the last peak (0-3, 4-7,
+    8-11, 12+ weeks) and depth below the 26-week best held fixed."""
+    out = []
+    for lift, g, ok, y in _per_lift(weekly):
+        since, below = (
+            g[c].cast(pl.Float64).fill_null(np.nan).to_numpy()
+            for c in ("weeks_since_peak", "below_peak_pct")
+        )
+        phase = np.digitize(np.nan_to_num(since), PHASES)
+        base = ok & ~np.isnan(since) & ~np.isnan(below) & ~np.isnan(y)
+        for f in FEATURES:
+            x = g[f].cast(pl.Float64).fill_null(np.nan).to_numpy()
+            rows = base & ~np.isnan(x)
+            if not rows.any():
+                continue
+            dummies = phase[rows][:, None] == np.unique(phase[rows])[1:]
+            controls = np.column_stack([dummies, midrank(np.where(rows, below, np.nan))[rows]])
+            a, b = np.full(len(x), np.nan), np.full(len(x), np.nan)
+            a[rows] = _resid(midrank(np.where(rows, x, np.nan))[rows], controls)
+            b[rows] = _resid(midrank(np.where(rows, y, np.nan))[rows], controls)
+            rho, _, _, p, *_ = corr_test(a, b, k=controls.shape[1])
+            out.append((lift, f, rho, p))
+    schema = {"lift": pl.String, "feature": pl.String, "rho_cycle": pl.Float64}
+    return pl.DataFrame(out, schema=schema | {"p_cycle": pl.Float64}, orient="row")
+
+
 def partial_rho(weekly: pl.DataFrame) -> pl.DataFrame:
-    """Spearman rho, then the same rho with each control partialled out."""
+    """Spearman rho, then the same rho with each control partialled out, and with the cycle."""
 
     def given(z: str) -> pl.Expr:
         xy, xz, yz = _rho("value", _GAIN), _rho("value", z), _rho(_GAIN, z)
@@ -74,6 +110,7 @@ def partial_rho(weekly: pl.DataFrame) -> pl.DataFrame:
             *(given(z).alias(f"rho_{z}") for z in CONTROLS),
         )
         .sort(_BY)
+        .join(_cycle(weekly), on=_BY, how="left")
     )
 
 

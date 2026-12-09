@@ -16,7 +16,7 @@ from dashboard.lift_checks import (
     outcome_rate,
     partial_rho,
     shift_test,
-    with_below_peak,
+    with_cycle,
 )
 from dashboard.lift_features import (
     FEATURES,
@@ -36,7 +36,7 @@ TABLES += ("partial_rho", "shift_test", "outcome_rate", "joint_model", "coupling
 
 def _per_history(weekly: pl.DataFrame, sessions: pl.DataFrame, readiness: pl.DataFrame, start):
     since = pl.col("week") >= start
-    kept, checked = weekly.filter(since), with_below_peak(weekly).filter(since)
+    kept, checked = weekly.filter(since), with_cycle(weekly).filter(since)
     ranking = rank_features(kept)
     if start != POWERLIFTING_START:  # exploratory history: its links stay leads
         ranking = ranking.with_columns(link=pl.col("link").replace("proven", "lead"))

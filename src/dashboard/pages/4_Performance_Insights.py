@@ -241,12 +241,18 @@ with tabs[0]:
     st.dataframe(_spread(_named(eras), "era", ERAS), hide_index=True)
 with tabs[1]:
     st.caption(
-        "ρ again with two things taken out (partial Spearman): how far the lift sat below its "
+        "ρ again with things taken out (partial Spearman): how far the lift sat below its "
         "26-week best, and the time trend. Read: if ρ falls toward 0, the habit was standing "
-        "in for rebounding from below peak, or for the years passing."
+        "in for rebounding from below peak, or for the years passing. Without the cycle takes "
+        "out where the week sat after a peak (weeks since a top set within 2.5% of the past "
+        "year's best: 0–3, 4–7, 8–11, 12+) and how far below its 26-week best, both at once; "
+        "its p says whether the link still stands once the peak-and-rebuild cycle is gone."
     )
-    partial = _named(t["partial_rho"].drop("history")).with_columns(cs.float().round(2))
+    partial = _named(t["partial_rho"].drop("history")).with_columns(
+        cs.float().exclude("p_cycle").round(2), pl.col("p_cycle").round(3)
+    )
     names = {"rho_below_peak_pct": "ρ without below-peak", "rho_week": "ρ without time"}
+    names |= {"rho_cycle": "ρ without the cycle", "p_cycle": "p without the cycle"}
     st.dataframe(partial.rename({"rho": "ρ"} | names), hide_index=True)
 with tabs[2]:
     st.caption(
@@ -313,6 +319,7 @@ st.caption(
     f"(fewer than calendar weeks), then Holm adjusts for all {3 * len(FEATURES)} habit and lift"
     " pairs: proven means Holm p under 0.05, a lead means p under 0.05 on its own. Only Since"
     " Aug 2019 can prove: All history is exploratory, so its links are leads. These are"
-    " associations, not causes. A high-rep phase holds the heavy best down, which flatters the "
-    "phase after it."
+    " associations, not causes. After a peak the heavy best dips and climbs back, which"
+    " flatters whatever comes in the rebuild; Confounds tests every link with that cycle"
+    " taken out."
 )

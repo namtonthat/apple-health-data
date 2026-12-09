@@ -142,6 +142,34 @@ def test_tangled_means_vif_over_ten():
     assert _joint_cell(2.0) == "— |"
 
 
+def _cycle_note(rho: float, p: float) -> str:
+    squat = (pl.col("lift") == "squat") & (pl.col("feature") == "hard_reps_avg_4w")
+    partial = _planted()["partial_rho"].with_columns(
+        rho_cycle=pl.when(squat).then(rho).otherwise(pl.col("rho_cycle")),
+        p_cycle=pl.when(squat).then(p).otherwise(pl.col("p_cycle")),
+    )
+    return alex_note(_planted() | {"partial_rho": partial}, SINCE)
+
+
+def test_a_link_the_cycle_explains_is_marked_and_asked_as_a_test():
+    note = _cycle_note(0.05, 0.4)
+
+    assert "| proven | may be the cycle (ρ +0.05, p 0.400) |" in _section(
+        note, "What the data says"
+    )
+    assert (
+        "- Squat: push reps per hard set up (it may be the peak-and-rebuild cycle, not the"
+        " habit: test it)."
+    ) in _asks(note)
+
+
+def test_a_link_that_survives_the_cycle_holds():
+    assert "| proven | holds (ρ +" in _section(alex_note(_planted(), SINCE), "What the data says")
+    assert "| proven | may be the cycle (ρ -0.30, p 0.010) |" in _section(
+        _cycle_note(-0.3, 0.01), "What the data says"
+    )
+
+
 def test_last_blocks_are_the_latest_to_start():
     new = _planted()["block_report"]
     old = new.with_columns(block=pl.col("block") + 14, start=pl.col("start") - timedelta(weeks=52))
@@ -158,3 +186,4 @@ def test_counted_states_the_eligibility_rule_and_the_noise_limit():
 
     assert "a heavy best over the 6 weeks to it and over the 6 weeks to 8 weeks later" in counted
     assert "when habit and gain swing together" in counted
+    assert "with the cycle taken out" in counted
