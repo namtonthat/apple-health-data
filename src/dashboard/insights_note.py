@@ -68,7 +68,7 @@ def _now(now: pl.DataFrame) -> str:
 def _era(eras: pl.DataFrame, r: dict) -> str:
     rhos = eras.filter(pl.col("lift") == r["lift"], pl.col("feature") == r["feature"])["rho"]
     rhos = rhos.drop_nulls().to_list()
-    return "—" if not rhos else "yes" if all((x > 0) == (r["rho"] > 0) for x in rhos) else "no"
+    return f"{sum(x * r['rho'] > 0 for x in rhos)} of {len(rhos)}" if rhos else "—"
 
 
 def _joint(joint: pl.DataFrame, r: dict) -> str:
@@ -90,7 +90,7 @@ def _data(t: dict[str, pl.DataFrame], linked: pl.DataFrame) -> str:
             "Median gain over the next 8 weeks, by third of the habit:",
             "",
             "| Lift | Habit | Bottom third | Middle third | Top third | ρ (95% range) | Verdict"
-            " | Cycle taken out | Same sign every era | Other habits fixed |",
+            " | Cycle taken out | Eras with the same sign | Other habits fixed |",
             "|---|---|---|---|---|---|---|---|---|---|",
         ]
         for r in linked.to_dicts():
@@ -233,8 +233,9 @@ def alex_note(t: dict[str, pl.DataFrame], history: str) -> str:
         .filter(pl.col("link").is_not_null())
         .join(cycle, on=["lift", "feature"], how="left")
         .with_columns(
-            cycle_holds=(pl.col("p_cycle") < ALPHA)
-            & (pl.col("rho_cycle").sign() == pl.col("rho").sign())
+            cycle_holds=pl.when(pl.col("p_cycle").is_not_null()).then(
+                (pl.col("p_cycle") < ALPHA) & (pl.col("rho_cycle").sign() == pl.col("rho").sign())
+            )
         )
         .sort("p")
     )

@@ -180,6 +180,7 @@ def test_joint_model_flags_a_duplicate_as_tangled():
     dup = joint.filter(pl.col("feature").is_in(["hard_sets_pw_4w", "working_sets_pw_4w"]))
     assert (dup["vif"] > 10).all()
     assert dup["p"].is_null().all()
+    assert dup["rho"].is_null().all()
     assert joint.filter(pl.col("feature") == "hard_reps_avg_4w")["p"].is_not_null().all()
 
 
@@ -286,3 +287,34 @@ def test_readiness_needs_every_component_and_one_row_per_date():
 
     assert (r["n_dates"], r["rho"], r["p"]) == (1, None, None)
     assert r["high_med"] == 95.0
+
+
+def test_partial_test_counts_only_controls_that_add_something():
+    rng = np.random.default_rng(14)
+    c = rng.normal(size=(60, 1))
+    x, y = c[:, 0] + rng.normal(size=60), c[:, 0] + 0.3 * rng.normal(size=60)
+    rows = np.ones(60, bool)
+
+    one = lf.partial_test(x, y, rows, c)
+    padded = lf.partial_test(x, y, rows, np.column_stack([c, np.ones(60), 2 * c]))
+
+    assert one[3] is not None
+    assert padded[3] == pytest.approx(one[3])
+
+
+def test_readiness_days_two_months_apart_count_as_independent():
+    rng = np.random.default_rng(15)
+    score = np.zeros(100)
+    for t in range(1, 100):
+        score[t] = 0.9 * score[t - 1] + rng.normal()
+    dates = [date(2015, 1, 1) + timedelta(days=60 * t) for t in range(100)]
+    sessions = pl.DataFrame(
+        {"date": dates, "lift": "squat", "pct_of_best": 90 + score + rng.normal(size=100)}
+    )
+    readiness = pl.DataFrame(
+        {"date": dates, "readiness_score": 40 + 4 * score} | {c: 10.0 for c in lm.SCORES}
+    )
+
+    r = lm.readiness_model(sessions, readiness).row(0, named=True)
+
+    assert r["n_eff"] == pytest.approx(r["n_dates"])

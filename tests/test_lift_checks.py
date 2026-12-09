@@ -108,6 +108,42 @@ def test_cycle_check_keeps_a_habit_that_works_beyond_the_cycle():
     assert np.mean(hits) >= 0.8
 
 
+def _phased(rng: np.random.Generator, x_of_phase: bool) -> tuple[pl.DataFrame, np.ndarray]:
+    n = 120
+    since = np.arange(n) % 16
+    phase = np.digitize(since, lc.PHASES)
+    below = -5 * np.abs(rng.normal(size=n))
+    x = phase * 1.0 if x_of_phase else phase + below / 5 + rng.normal(size=n)
+    y = x + 2 * phase - below + rng.normal(size=n)
+    cols = {"days_pw_4w": 1.0, "hard_reps_avg_4w": x, "gain_next_8w_pct": y}
+    weekly = _frame("squat", cols).with_columns(
+        weeks_since_peak=pl.Series(since), below_peak_pct=pl.Series(below)
+    )
+    dummies = phase[:, None] == np.arange(1, 4)
+    return weekly, np.column_stack([_rank(x), _rank(y), dummies, _rank(below)])
+
+
+def _cycle_row(weekly: pl.DataFrame) -> dict:
+    out = lc.partial_rho(weekly).filter(pl.col("feature") == "hard_reps_avg_4w")
+    return out.row(0, named=True)
+
+
+def test_cycle_check_matches_the_precision_matrix_with_phase_and_depth():
+    weekly, cols = _phased(np.random.default_rng(12), x_of_phase=False)
+    prec = np.linalg.inv(np.cov(cols, rowvar=False))
+
+    r = _cycle_row(weekly)
+
+    assert r["rho_cycle"] == pytest.approx(-prec[0, 1] / np.sqrt(prec[0, 0] * prec[1, 1]))
+    assert r["p_cycle"] is not None
+
+
+def test_cycle_check_has_nothing_to_test_when_the_phase_fixes_the_habit():
+    r = _cycle_row(_phased(np.random.default_rng(13), x_of_phase=True)[0])
+
+    assert (r["rho_cycle"], r["p_cycle"]) == (None, None)
+
+
 def _confounded():
     rng = np.random.default_rng(3)
     z = rng.normal(size=60)
@@ -269,7 +305,6 @@ def test_coupling_simulates_history_before_the_window():
     assert r["noise_sd_pct"] == pytest.approx(
         np.diff(np.log(e1rm[100:110])).std() * 100 / np.sqrt(2)
     )
-    assert lc.coupling(weekly, pl.lit(True)).equals(lc.coupling(weekly))
 
 
 def test_coupling_short_history_has_no_pairs():

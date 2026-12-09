@@ -15,11 +15,10 @@ from dashboard.lift_features import (
     THIRD,
     _per_lift,
     _row_rho,
-    corr_test,
     eligible,
     midrank,
+    partial_test,
 )
-from dashboard.lift_models import _resid
 
 ERAS = ("before 2021", "2021–23", "2024 on")
 CONTROLS = ("below_peak_pct", "week")
@@ -70,22 +69,18 @@ def _cycle(weekly: pl.DataFrame) -> pl.DataFrame:
     out = []
     for lift, g, ok, y in _per_lift(weekly):
         since, below = (
-            g[c].cast(pl.Float64).fill_null(np.nan).to_numpy()
-            for c in ("weeks_since_peak", "below_peak_pct")
+            g[c].cast(pl.Float64).to_numpy() for c in ("weeks_since_peak", "below_peak_pct")
         )
         phase = np.digitize(np.nan_to_num(since), PHASES)
         base = ok & ~np.isnan(since) & ~np.isnan(below) & ~np.isnan(y)
         for f in FEATURES:
-            x = g[f].cast(pl.Float64).fill_null(np.nan).to_numpy()
+            x = g[f].cast(pl.Float64).to_numpy()
             rows = base & ~np.isnan(x)
             if not rows.any():
                 continue
             dummies = phase[rows][:, None] == np.unique(phase[rows])[1:]
             controls = np.column_stack([dummies, midrank(np.where(rows, below, np.nan))[rows]])
-            a, b = np.full(len(x), np.nan), np.full(len(x), np.nan)
-            a[rows] = _resid(midrank(np.where(rows, x, np.nan))[rows], controls)
-            b[rows] = _resid(midrank(np.where(rows, y, np.nan))[rows], controls)
-            rho, _, _, p, *_ = corr_test(a, b, k=controls.shape[1])
+            rho, _, _, p, *_ = partial_test(x, y, rows, controls)
             out.append((lift, f, rho, p))
     schema = {"lift": pl.String, "feature": pl.String, "rho_cycle": pl.Float64}
     return pl.DataFrame(out, schema=schema | {"p_cycle": pl.Float64}, orient="row")

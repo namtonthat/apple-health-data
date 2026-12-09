@@ -187,3 +187,30 @@ def test_counted_states_the_eligibility_rule_and_the_noise_limit():
     assert "a heavy best over the 6 weeks to it and over the 6 weeks to 8 weeks later" in counted
     assert "when habit and gain swing together" in counted
     assert "with the cycle taken out" in counted
+
+
+def test_a_cycle_check_without_a_p_blames_nothing():
+    note = _cycle_note(-0.3, None)
+
+    assert "| proven | — |" in _section(note, "What the data says")
+    assert "- Squat: push reps per hard set up." in _asks(note)
+
+
+def test_eras_count_how_many_agree_and_zero_is_not_agreement():
+    squat = (pl.col("lift") == "squat") & (pl.col("feature") == "hard_reps_avg_4w")
+    era = pl.col("era").cast(pl.String)
+    eras = _planted()["by_era"].with_columns(
+        rho=pl.when(squat & (era == "before 2021"))
+        .then(0.0)
+        .when(squat & (era == "2021–23"))
+        .then(0.3)
+        .when(squat)
+        .then(None)
+        .otherwise(pl.col("rho"))
+    )
+
+    note = alex_note(_planted() | {"by_era": eras}, SINCE)
+
+    assert "Eras with the same sign" in note
+    squat_row = next(x for x in note.splitlines() if x.startswith("| Squat | Reps per hard set"))
+    assert " | 1 of 2 | " in squat_row

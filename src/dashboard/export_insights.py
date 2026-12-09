@@ -36,7 +36,7 @@ TABLES += ("partial_rho", "shift_test", "outcome_rate", "joint_model", "coupling
 
 def _per_history(weekly: pl.DataFrame, sessions: pl.DataFrame, readiness: pl.DataFrame, start):
     since = pl.col("week") >= start
-    kept, checked = weekly.filter(since), with_cycle(weekly).filter(since)
+    kept = weekly.filter(since)
     ranking = rank_features(kept)
     if start != POWERLIFTING_START:  # exploratory history: its links stay leads
         ranking = ranking.with_columns(link=pl.col("link").replace("proven", "lead"))
@@ -50,9 +50,9 @@ def _per_history(weekly: pl.DataFrame, sessions: pl.DataFrame, readiness: pl.Dat
         "where_now": where_now(kept, ranking),
         "typical_weeks": pl.concat(typical),
         "by_era": by_era(kept),
-        "partial_rho": partial_rho(checked),
-        "shift_test": shift_test(checked),
-        "outcome_rate": outcome_rate(checked),
+        "partial_rho": partial_rho(kept),
+        "shift_test": shift_test(kept),
+        "outcome_rate": outcome_rate(kept),
         "joint_model": joint_model(kept),
         "coupling": coupling(weekly, since),
         "readiness": readiness_model(sessions.filter(pl.col("date") >= start), readiness),
@@ -64,7 +64,7 @@ def build(
 ) -> dict[str, pl.DataFrame]:
     if weekly.is_empty():
         return {}
-    weekly = weekly.join(recovery_shares(daily, GOALS), on="week", how="left")
+    weekly = with_cycle(weekly.join(recovery_shares(daily, GOALS), on="week", how="left"))
     sessions = session_ratios(sets)
     out = defaultdict(list)
     for history, start in HISTORIES.items():

@@ -316,7 +316,7 @@ st.caption(
     "Only weeks with a heavy best over the 6 weeks to them and over the 6 weeks to 8 weeks "
     "later count, and ≥ 2 days of the lift "
     "in the last 4 weeks. Consecutive weeks overlap, so each ρ is tested on effective weeks "
-    f"(fewer than calendar weeks), then Holm adjusts for all {3 * len(FEATURES)} habit and lift"
+    f"(fewer than calendar weeks), then Holm adjusts for all {ranking['p'].count()} habit and lift"
     " pairs: proven means Holm p under 0.05, a lead means p under 0.05 on its own. Only Since"
     " Aug 2019 can prove: All history is exploratory, so its links are leads. These are"
     " associations, not causes. After a peak the heavy best dips and climbs back, which"

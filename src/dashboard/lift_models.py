@@ -5,7 +5,15 @@ from __future__ import annotations
 import numpy as np
 import polars as pl
 
-from dashboard.lift_features import FEATURES, MIN_N, RECOVERY, _per_lift, corr_test, midrank
+from dashboard.lift_features import (
+    FEATURES,
+    MIN_N,
+    RECOVERY,
+    _per_lift,
+    corr_test,
+    midrank,
+    partial_test,
+)
 
 TRAINING = tuple(f for f in FEATURES if f not in RECOVERY)
 TANGLED_VIF = 10
@@ -23,17 +31,12 @@ _JOINT = {"lift": pl.String, "feature": pl.String, "n": pl.Int64}
 _JOINT |= dict.fromkeys(["n_eff", "rho", "p", "lo", "hi", "vif"], pl.Float64)
 
 
-def _resid(v: np.ndarray, controls: np.ndarray) -> np.ndarray:
-    design = np.column_stack([np.ones(len(v)), controls])
-    return v - design @ np.linalg.lstsq(design, v, rcond=None)[0]
-
-
 def joint_model(weekly: pl.DataFrame) -> pl.DataFrame:
     """Each training habit's partial Spearman rho with gain, the other training habits held
     fixed, over eligible weeks that have them all. VIF > 10 means too tangled to separate."""
     out = []
     for lift, g, ok, y in _per_lift(weekly):
-        x = {f: g[f].cast(pl.Float64).fill_null(np.nan).to_numpy() for f in TRAINING}
+        x = {f: g[f].cast(pl.Float64).to_numpy() for f in TRAINING}
         used = [f for f in TRAINING if (~np.isnan(x[f][ok])).any() and np.nanstd(x[f][ok]) > 0]
         rows = ok & ~np.isnan(
             np.column_stack([x[f] for f in used] or [np.full(len(ok), np.nan)])
@@ -41,19 +44,14 @@ def joint_model(weekly: pl.DataFrame) -> pl.DataFrame:
         if rows.sum() < MIN_N:
             continue
         ranks = {f: midrank(np.where(rows, x[f], np.nan))[rows] for f in used}
-        gain = midrank(np.where(rows, y, np.nan))[rows]
         for f in used:
             controls = np.column_stack(
                 [ranks[c] for c in used if c != f] or [np.empty((rows.sum(), 0))]
             )
-            rx, ry = _resid(ranks[f], controls), _resid(gain, controls)
-            vif = ranks[f].var() / rx.var() if rx.var() > 1e-9 * ranks[f].var() else np.inf
-            a, b = np.full(len(rows), np.nan), np.full(len(rows), np.nan)
-            a[rows], b[rows] = rx, ry
-            rho, n, n_eff, p, lo, hi = corr_test(a, b, k=controls.shape[1])
+            rho, n, n_eff, p, lo, hi, vif = partial_test(x[f], y, rows, controls)
             if vif > TANGLED_VIF:
                 p = lo = hi = None
-            out.append((lift, f, n, n_eff, rho, p, lo, hi, float(vif)))
+            out.append((lift, f, n, n_eff, rho, p, lo, hi, vif))
     return pl.DataFrame(out, schema=_JOINT, orient="row")
 
 
@@ -95,6 +93,8 @@ def readiness_model(sessions: pl.DataFrame, readiness: pl.DataFrame) -> pl.DataF
         )
         .sort("date")
     )
+    if days.height:  # calendar gaps, so neighbouring rows are neighbouring days
+        days = days.upsample("date", every="1d")
     score, pct = days["readiness_score"].to_numpy(), days["pct_of_best"].to_numpy()
     rho, n, n_eff, p, lo, hi = corr_test(midrank(score), midrank(pct))
     high = pl.col("readiness_score") >= pl.col("readiness_score").median()

@@ -99,6 +99,26 @@ def corr_test(a: np.ndarray, b: np.ndarray, k: int = 0) -> tuple:
     return r, n, n_eff, p, math.tanh(z - 1.96 * se), math.tanh(z + 1.96 * se)
 
 
+def _resid(v: np.ndarray, design: np.ndarray) -> np.ndarray:
+    e = v - design @ np.linalg.lstsq(design, v, rcond=None)[0]
+    # what's left of a full fit is roundoff, not variation to test
+    ss = ((v - v.mean()) ** 2).sum()
+    return e if ss > 0 and e @ e > 1e-9 * ss else np.zeros_like(e)
+
+
+def partial_test(x: np.ndarray, y: np.ndarray, rows: np.ndarray, controls: np.ndarray) -> tuple:
+    """corr_test of x's and y's ranks over rows with controls (one row per used week) fitted
+    out, then x's VIF. Only controls that add to the fit count against the test."""
+    design = np.column_stack([np.ones(int(rows.sum())), controls])
+    ranks = [midrank(np.where(rows, v, np.nan))[rows] for v in (x, y)]
+    res = [np.full(len(rows), np.nan) for _ in ranks]
+    for a, r in zip(res, ranks):
+        a[rows] = _resid(r, design)
+    ex = res[0][rows]
+    vif = ranks[0].var() / ex.var() if ex.any() else np.inf
+    return *corr_test(*res, k=np.linalg.matrix_rank(design) - 1), float(vif)
+
+
 def holm(p: np.ndarray) -> np.ndarray:
     order = np.argsort(p)
     m = len(p)
@@ -139,15 +159,11 @@ def rank_features(weekly: pl.DataFrame) -> pl.DataFrame:
         pl.col(_GAIN).filter(in_third["mid"]).median().alias("mid_med"),
         pl.col(_GAIN).filter(in_third["hi"]).median().alias("hi_med"),
     )
-    stats = stats.with_columns(spread=pl.col("hi_med") - pl.col("lo_med")).join(
-        _tests(weekly), on=by, how="left"
-    )
+    stats = stats.with_columns(spread=pl.col("hi_med") - pl.col("lo_med"))
     gated = ["lo_ub", "lo_med", "mid_ub", "mid_med", "hi_med", "spread", "rho", "rho_lo", "rho_hi"]
     gated += ["n_eff", "p"]
     out = (
-        weekly.select("lift")
-        .unique()
-        .join(pl.DataFrame({"feature": list(FEATURES)}), how="cross")
+        _tests(weekly)
         .join(stats, on=by, how="left")
         .with_columns(pl.col("n").fill_null(0))
         .with_columns(pl.when(pl.col("n") >= MIN_N).then(pl.col(c)).alias(c) for c in gated)
