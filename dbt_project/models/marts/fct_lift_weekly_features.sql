@@ -41,7 +41,8 @@ lift_sets as (
         s.workout_date::date as workout_date,
         s.exercise_name,
         m.lift,
-        m.is_comp,
+        -- Sumo was logged as Deadlift (Barbell) until 2023; after that it means conventional.
+        m.is_comp and not (s.exercise_name = 'Deadlift (Barbell)' and s.workout_date::date >= date '2023-01-01') as is_comp,
         s.reps,
         case when s.reps = 1 then s.weight_kg else s.weight_kg * (1 + s.reps / 30.0) end as e1rm
     from {{ ref('fct_workout_sets') }} as s

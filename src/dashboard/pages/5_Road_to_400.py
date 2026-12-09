@@ -23,7 +23,6 @@ COMP_LIFTS = {
     "Bench Press (Barbell)": "Bench",
     "Paused Bench Press (Barbell)": "Bench",
     "Sumo Deadlift": "Deadlift",
-    "Deadlift (Barbell)": "Deadlift",
 }
 # Count as a day of that lift (frequency, heavy work) but not towards its e1RM.
 VARIANTS = {
@@ -31,6 +30,7 @@ VARIANTS = {
     "Bench Press - Close Grip (Barbell)": "Bench",
     "Tempo Bench (3-1-X)": "Bench",
     "Mid Grip Bench Press": "Bench",
+    "Deadlift (Barbell)": "Deadlift",
 }
 LIFTS = ["Squat", "Bench", "Deadlift"]
 WINDOW_WEEKS = 6

@@ -318,3 +318,14 @@ def test_readiness_days_two_months_apart_count_as_independent():
     r = lm.readiness_model(sessions, readiness).row(0, named=True)
 
     assert r["n_eff"] == pytest.approx(r["n_dates"])
+
+
+def test_session_ratios_count_deadlift_barbell_as_comp_only_before_2023():
+    sets = _sets(
+        [
+            (date(2022, 12, 31), "Deadlift (Barbell)", "normal", 200.0, 1),
+            (date(2023, 1, 2), "Deadlift (Barbell)", "normal", 150.0, 1),
+        ]
+    )
+
+    assert lm.session_ratios(sets)["top_e1rm"].to_list() == [200.0]

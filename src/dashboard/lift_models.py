@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import numpy as np
 import polars as pl
 
@@ -17,6 +19,8 @@ from dashboard.lift_features import (
 
 TRAINING = tuple(f for f in FEATURES if f not in RECOVERY)
 TANGLED_VIF = 10
+# Sumo was logged as Deadlift (Barbell) until 2023; after that it means conventional.
+CONVENTIONAL_FROM = date(2023, 1, 1)
 COMP = {
     "Squat (Barbell)": "squat",
     "Low Bar Squat": "squat",
@@ -63,6 +67,10 @@ def session_ratios(sets: pl.DataFrame) -> pl.DataFrame:
     return (
         sets.filter(
             pl.col("exercise_name").is_in(list(COMP))
+            & ~(
+                (pl.col("exercise_name") == "Deadlift (Barbell)")
+                & (pl.col("workout_date").cast(pl.Date) >= CONVENTIONAL_FROM)
+            )
             & pl.col("set_type").is_in(["normal", "failure"])
             & (kg > 0)
             & (reps > 0)
