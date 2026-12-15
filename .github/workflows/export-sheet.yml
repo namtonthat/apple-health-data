@@ -1,6 +1,10 @@
 name: Export Program Sheet
 
 on:
+  # Cron here starts 13+ h late; refreshes are dispatched promptly by the S3-event Lambda.
+  workflow_run:
+    workflows: [Refresh Health Data]
+    types: [completed]
   schedule:
     - cron: '0 12 * * TUE'
       timezone: "Australia/Melbourne"
@@ -16,6 +20,7 @@ permissions:
 
 jobs:
   export-sheet:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
