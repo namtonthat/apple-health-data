@@ -34,11 +34,11 @@
   ],
   "workouts": [
     {
-      "workout_date": "2026-12-22",
-      "workout_name": "Block 17 - Day 3 Lower (Sumo)",
-      "workout_duration_minutes": 33,
-      "total_volume_kg": 8390.0,
-      "avg_rpe": 6.3
+      "workout_date": "2026-12-24",
+      "workout_name": "Block 17 - Day 4 Upper (Close Grip)",
+      "workout_duration_minutes": 75,
+      "total_volume_kg": 4165.0,
+      "avg_rpe": 7.6
     }
   ],
   "e1rm": [
