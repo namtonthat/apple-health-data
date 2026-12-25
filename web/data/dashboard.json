@@ -17,15 +17,15 @@
     "weight_kg": 73.48,
     "bmi": 24.55,
     "steps": 1712.0,
-    "protein_g": 124.0,
-    "carbs_g": 317.0,
-    "fat_g": 59.0,
-    "logged_calories": 2429.0,
+    "protein_g": 164.0,
+    "carbs_g": 349.0,
+    "fat_g": 44.0,
+    "logged_calories": 2394.0,
     "readiness_score": 28.0
   },
   "averages": {
     "sleep_hours_7d": 5.88,
-    "calories_7d": 2460.0
+    "calories_7d": 2466.0
   },
   "weight": [
     {
