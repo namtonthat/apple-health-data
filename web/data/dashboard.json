@@ -1,5 +1,5 @@
 {
-  "last_data_date": "2026-12-28",
+  "last_data_date": "2026-12-29",
   "user_name": "Nam Tonthat",
   "goals": {
     "sleep_hours": 7.0,
@@ -8,23 +8,23 @@
     "resting_hr_bpm": 55.0
   },
   "latest": {
-    "sleep_hours": 4.9,
-    "sleep_deep_hours": 1.4,
-    "sleep_rem_hours": 1.3,
-    "hrv_ms": 50.59,
-    "resting_hr_bpm": 52.0,
-    "vo2_max": 42.53,
+    "sleep_hours": 0.0,
+    "sleep_deep_hours": 0.0,
+    "sleep_rem_hours": 0.0,
+    "hrv_ms": 57.04,
+    "resting_hr_bpm": 50.0,
+    "vo2_max": 42.3,
     "weight_kg": 73.48,
     "bmi": 24.55,
-    "steps": 23680.07,
+    "steps": 16755.42,
     "protein_g": 113.0,
     "carbs_g": 186.0,
     "fat_g": 44.0,
     "logged_calories": 1582.0,
-    "readiness_score": 63.0
+    "readiness_score": 0.0
   },
   "averages": {
-    "sleep_hours_7d": 4.62,
+    "sleep_hours_7d": 4.28,
     "calories_7d": 2322.0
   },
   "weight": [
